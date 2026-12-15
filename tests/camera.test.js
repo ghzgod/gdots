@@ -1,7 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Camera,stops} from '../src/camera.js'
+import {controls} from '../src/input.js'
 import {clear} from '../src/yard_geo.js'
+
+test('Resetting the hidden desktop joystick keeps the camera stationary and usable',t=>{
+  const c=new Camera()
+  const start=[...c.eye]
+  const events=new EventTarget()
+  const stick=Object.assign(new EventTarget(),{clientWidth:0,firstElementChild:{style:{}}})
+  globalThis.window=events
+  globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null})
+  t.after(()=>{
+    delete globalThis.window
+    delete globalThis.document
+  })
+  const input=controls(c,new EventTarget(),stick,{querySelectorAll:()=>[]})
+  input.halt()
+  c.update(.016,input.read())
+  assert.deepEqual(c.eye,start)
+  events.closest=()=>null
+  events.dispatchEvent(Object.assign(new Event('keydown'),{key:'w'}))
+  c.update(.016,input.read())
+  assert.ok(c.eye[1]>start[1])
+  events.dispatchEvent(new Event('resize'))
+  assert.equal(input.read().forward,0)
+  assert.equal(input.read().right,0)
+})
 
 test('Every tour stop has a walkable landing and bounded field of view',()=>{
   const c=new Camera()

@@ -203,7 +203,9 @@ input[type=range] {
   accent-color: var(--ink);
   touch-action: pan-y;
 }
-dialog > button { border: 1px solid var(--line); width: 100%; margin-top: 8px }
+.actions { display: flex; gap: 8px }
+dialog > button,.actions button { border: 1px solid var(--line); width: 100%; margin-top: 8px }
+.actions button { flex: 1; padding-inline: 4px; white-space: normal }
 [data-day] { border: 0 }
 .touch { display: none }
 @media(any-pointer:coarse) {
@@ -221,8 +223,11 @@ dialog > button { border: 1px solid var(--line); width: 100%; margin-top: 8px }
   #clock { display: none }
   #stops button { height: 64px; min-width: 92px; padding-inline: 10px; gap: 4px }
   #hint { font-size: var(--small) }
-  nav { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right) }
   #prev,#next { padding-inline: 0 }
+}
+@media(max-width:400px) {
+  .actions button { font-size: var(--small) }
+  .actions button svg { display: none }
 }
 @media(max-width:360px) {
   header button { font-size: var(--small) }

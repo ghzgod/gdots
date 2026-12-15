@@ -33,12 +33,17 @@ export function conditions(panel, daylight, reading) {
     return {range,value,key,format}
   })
   const weather=createWeather(sync)
+  const day=panel.querySelector('[data-day]')
+  const live=panel.querySelector('[data-live]')
   function sync(){
     const {s,status}=weather
+    const focused=document.activeElement
     daylight.hidden=isDaytime(s)
-    panel.querySelector('[data-day]').hidden=daylight.hidden
+    day.hidden=daylight.hidden
     panel.querySelector('[data-status]').textContent=statusText[status]
-    panel.querySelector('[data-live]').disabled=status==='loading'||status==='live'
+    live.disabled=status==='loading'||status==='live'
+    if((focused===day && day.hidden)||(focused===live && live.disabled))panel.querySelector('#hour').focus()
+    if(focused===daylight && daylight.hidden)document.getElementById('surface').focus()
     reading.textContent=clock(s.hour)
     for(const {range,value,key,format} of rows){
       range.value=s[key]
@@ -46,8 +51,8 @@ export function conditions(panel, daylight, reading) {
       range.setAttribute('aria-valuetext',value.textContent)
     }
   }
-  panel.querySelector('[data-live]').onclick=()=>weather.resume()
-  panel.querySelector('[data-day]').onclick=()=>weather.makeDay()
+  live.onclick=()=>weather.resume()
+  day.onclick=()=>weather.makeDay()
   daylight.onclick=()=>weather.makeDay()
   sync()
   weather.start()

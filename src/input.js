@@ -7,7 +7,8 @@ export function controls(camera, surface, stick, lift, toggle, reset) {
     const radius=stick.clientWidth*.32
     const magnitude=Math.hypot(x,y)
     const scale=Math.max(radius,magnitude)
-    const dead=magnitude<radius*.09
+    // The touch stick is hidden on desktop, including during input resets.
+    const dead=radius===0 || magnitude<radius*.09
     right=dead?0:x/scale
     forward=dead?0:-y/scale
     stick.firstElementChild.style.transform='translate('+right*radius+'px,'+-forward*radius+'px)'

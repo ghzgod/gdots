@@ -36,6 +36,7 @@ byId('theme').onclick=()=>{
 
 const camera=new Camera()
 const surface=byId('surface'),strip=byId('stops'),mode=byId('mode')
+const tourLabel=surface.getAttribute('aria-label')
 const input=controls(camera,surface,byId('stick'),byId('lift'),toggle,()=>visit(camera.index))
 const weather=conditions(byId('conditions'),byId('daylight'),byId('clock'))
 const touch=matchMedia('(any-pointer: coarse)')
@@ -50,6 +51,7 @@ function hint(text) {
   timer=setTimeout(()=>el.hidden=true,4200)
 }
 function syncCamera() {
+  surface.setAttribute('aria-label',stops[camera.index][0]+'. '+tourLabel)
   mode.replaceChildren(icon(camera.free?'Footprints':'Eye'),camera.free?'Walk':'Free look')
   mode.title=camera.free?'Return to ground level (F)':'Fly freely (F)'
   byId('lift').hidden=!camera.free
@@ -62,7 +64,7 @@ function toggle(){
   surface.focus({preventScroll:true})
   hint(camera.free?(touch.matches?'Hold the arrows to rise or descend':'Space to rise · C to descend'):'Walking')
 }
-function visit(index){
+function visit(index,event){
   input.halt()
   camera.visit((index+stops.length)%stops.length)
   syncCamera()
@@ -71,12 +73,12 @@ function visit(index){
   active.setAttribute('aria-current','location')
   active.scrollIntoView({block:'nearest',inline:'center',behavior:reduced.matches?'instant':'smooth'})
   byId('hint').hidden=true
-  surface.focus({preventScroll:true})
+  if(event?.detail!==0)surface.focus({preventScroll:true})
 }
 stops.forEach(([title],index)=>{
   const button=document.createElement('button')
   button.append(icon(symbols[index]),title)
-  button.onclick=()=>visit(index)
+  button.onclick=e=>visit(index,e)
   strip.append(button)
 })
 strip.firstElementChild.setAttribute('aria-current','location')
@@ -85,8 +87,8 @@ strip.onwheel=e=>{
   e.preventDefault()
   strip.scrollLeft+=e.deltaY
 }
-byId('prev').onclick=()=>visit(camera.index-1)
-byId('next').onclick=()=>visit(camera.index+1)
+byId('prev').onclick=e=>visit(camera.index-1,e)
+byId('next').onclick=e=>visit(camera.index+1,e)
 byId('mode').onclick=toggle
 syncCamera()
 
