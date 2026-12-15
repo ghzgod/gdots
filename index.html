@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b2839">
+  <meta name="description" content="Walk the grounds, explore the house from 13 viewpoints and fly above the roof in GDOTS.">
+  <title>GDOTS | House tour</title>
+  <link rel="icon" href="./house.svg">
+  <link rel="stylesheet" href="./src/tour.css">
+</head>
+<body>
+  <header>
+    <strong>GDOTS</strong>
+    <button id="mode" aria-keyshortcuts="F"></button>
+    <button id="weather" aria-haspopup="dialog"><i data-icon="CloudSun"></i>Weather <span id="clock"></span></button>
+    <button id="help" aria-haspopup="dialog" title="Tour controls" aria-label="Tour controls"><i data-icon="CircleHelp"></i></button>
+  </header>
+  <main>
+    <div id="surface" tabindex="0" role="region" aria-label="House tour. Drag to look. Use the controls button for movement help."><canvas></canvas></div>
+    <button id="daylight" hidden><i data-icon="Sun"></i>Make it daytime</button>
+    <div id="stick" role="group" aria-label="Drag to move"><span></span></div>
+    <div id="lift" hidden>
+      <button data-rise="1" aria-label="Rise" title="Rise"><i data-icon="ArrowUp"></i></button>
+      <button data-rise="-1" aria-label="Descend" title="Descend"><i data-icon="ArrowDown"></i></button>
+    </div>
+    <div id="message" role="status"><span>Opening the house…</span><button id="retry" hidden>Try again</button></div>
+    <div id="hint" role="status" hidden></div>
+  </main>
+  <nav aria-label="Tour stops">
+    <button id="prev" aria-label="Previous stop" title="Previous stop"><i data-icon="ChevronLeft"></i></button>
+    <div id="stops"></div>
+    <button id="next" aria-label="Next stop" title="Next stop"><i data-icon="ChevronRight"></i></button>
+  </nav>
+  <dialog id="conditions" aria-labelledby="weather-title">
+    <div class="heading"><h2 id="weather-title">Weather and time</h2><button aria-label="Close weather" data-close><i data-icon="X"></i></button></div>
+    <p data-status aria-live="polite"></p>
+    <fieldset aria-label="Conditions"></fieldset>
+    <button data-day hidden><i data-icon="Sun"></i>Make it daytime</button>
+    <button data-live><i data-icon="RotateCcw"></i>Use live weather</button>
+  </dialog>
+  <dialog id="guide" aria-labelledby="help-title">
+    <div class="heading"><h2 id="help-title">Tour controls</h2><button aria-label="Close controls" data-close><i data-icon="X"></i></button></div>
+    <p>Choose a stop to jump there. Choose it again to reset the view.</p>
+    <p class="touch">Drag the left stick to move. Drag the scene to look around. Pinch to zoom.</p>
+    <p class="keys">Walk with W A S D. Drag or use the arrow keys to look. Scroll to zoom. Press R to reset the view.</p>
+    <p>Choose Free look to fly. Use the up and down buttons to change height. Choose Walk to return to the ground.</p>
+    <p class="keys">Press F to switch cameras. Hold Space to rise or C to descend.</p>
+    <button id="theme"></button>
+  </dialog>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
