@@ -68,7 +68,8 @@ export class Engine {
 		h = h || this.canvas.clientHeight || this.canvas.height || 720;
 		this.cssWidth = w;
 		this.cssHeight = h;
-		const dpr = this.renderScale;
+		// Use high-density phone displays without multiplying large desktop buffers.
+		const dpr = this.renderScale * Math.max( 1, Math.min( devicePixelRatio, 2, Math.sqrt( 1100000 / ( w * h ) ) ) );
 		this.canvas.width = Math.max( 1, Math.floor( w * dpr ) );
 		this.canvas.height = Math.max( 1, Math.floor( h * dpr ) );
 		this.camera.aspect = w / h;

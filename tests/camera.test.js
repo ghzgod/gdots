@@ -4,10 +4,12 @@ import {Camera,stops} from '../src/camera.js'
 import {controls} from '../src/input.js'
 import {clear} from '../src/yard_geo.js'
 
-test('Resetting the hidden desktop joystick keeps the camera stationary and usable',t=>{
+function setupControls(t,tap){
   const c=new Camera()
-  const start=[...c.eye]
-  const events=new EventTarget()
+  const events=Object.assign(new EventTarget(),{closest:()=>null})
+  const surface=Object.assign(new EventTarget(),{
+    clientWidth:390,clientHeight:844,focus(){},setPointerCapture(){}
+  })
   const stick=Object.assign(new EventTarget(),{clientWidth:0,firstElementChild:{style:{}}})
   globalThis.window=events
   globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null})
@@ -15,17 +17,49 @@ test('Resetting the hidden desktop joystick keeps the camera stationary and usab
     delete globalThis.window
     delete globalThis.document
   })
-  const input=controls(c,new EventTarget(),stick,{querySelectorAll:()=>[]})
+  const input=controls(c,surface,stick,{querySelectorAll:()=>[]},null,null,tap)
+  return {c,input,surface,events}
+}
+
+test('Resetting the hidden desktop joystick keeps the camera stationary and usable',t=>{
+  const {c,input,events}=setupControls(t)
+  const start=[...c.eye]
   input.halt()
   c.update(.016,input.read())
   assert.deepEqual(c.eye,start)
-  events.closest=()=>null
   events.dispatchEvent(Object.assign(new Event('keydown'),{key:'w'}))
   c.update(.016,input.read())
   assert.ok(c.eye[1]>start[1])
   events.dispatchEvent(new Event('resize'))
   assert.equal(input.read().forward,0)
   assert.equal(input.read().right,0)
+})
+
+test('Only a single tap restores controls after hiding the interface',t=>{
+  let taps=0
+  const {c,input,surface}=setupControls(t,()=>taps++)
+  const send=(type,pointerId,clientX)=>surface.dispatchEvent(Object.assign(
+    new Event(type),{button:0,pointerId,clientX,clientY:100}))
+  send('pointerdown',1,100)
+  send('pointermove',1,150)
+  assert.notEqual(c.az,0)
+  send('pointerup',1,100)
+  send('pointerdown',1,100)
+  send('pointerdown',2,200)
+  send('pointermove',2,250)
+  assert.equal(c.zoom,1.5)
+  send('pointerup',2,250)
+  send('pointerup',1,100)
+  send('pointerdown',1,100)
+  send('pointercancel',1,100)
+  send('pointerdown',1,100)
+  input.halt()
+  send('pointerup',1,100)
+  assert.equal(taps,0)
+  send('pointerdown',1,100)
+  send('pointerup',1,103)
+  send('lostpointercapture',1,103)
+  assert.equal(taps,1)
 })
 
 test('Every tour stop has a walkable landing and bounded field of view',()=>{

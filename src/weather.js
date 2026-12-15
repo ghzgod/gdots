@@ -27,6 +27,11 @@ export function sun({ day, hour, lat = defaults.lat }) {
 
 export const isDaytime = s => sun(s)[2] > 0
 
+// Accumulate meters traveled so gusts only change the next step, never past motion.
+export function advanceClouds(distance, wind, dt) {
+  return distance + (max(0, wind) * 1.8 + 2) * min(.1, max(0, dt))
+}
+
 function bounded(key, value) {
   const [low, high, scale = 1] = ranges[key]
   return min(high, max(low, round(value * scale) / scale))

@@ -1,8 +1,8 @@
 // Pointer IDs are independent so one thumb can steer while the other looks.
-export function controls(camera, surface, stick, lift, toggle, reset) {
+export function controls(camera, surface, stick, lift, toggle, reset, tap) {
   const keys=new Set(), fingers=new Map(), vertical=new Map()
   const allowed=new Set('w a s d q e arrowleft arrowright arrowup arrowdown shift control c space'.split(' '))
-  let owner=null, right=0, forward=0
+  let owner=null, right=0, forward=0, tapStart=null
   const setStick=(x,y)=>{
     const radius=stick.clientWidth*.32
     const magnitude=Math.hypot(x,y)
@@ -16,6 +16,7 @@ export function controls(camera, surface, stick, lift, toggle, reset) {
   function halt(){
     keys.clear()
     fingers.clear()
+    tapStart=null
     vertical.clear()
     owner=null
     setStick(0,0)
@@ -59,16 +60,19 @@ export function controls(camera, surface, stick, lift, toggle, reset) {
     for(const event of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(event,end)
   }
   const position=e=>[e.clientX,e.clientY]
+  const nearStart=e=>Math.hypot(e.clientX-tapStart.clientX,e.clientY-tapStart.clientY)<=8
   const distance=()=>{
     const [a,b]=fingers.values()
     return Math.max(10,Math.hypot(a[0]-b[0],a[1]-b[1]))
   }
   bind(surface,e=>{
+    tapStart=fingers.size===0?e:null
     if(fingers.size>=2)return false
     fingers.set(e.pointerId,position(e))
   },e=>{
     const old=fingers.get(e.pointerId)
     if(!old)return
+    if(tapStart && !nearStart(e))tapStart=null
     const before=fingers.size===2?distance():0
     fingers.set(e.pointerId,position(e))
     if(before)camera.magnify(distance()/before)
@@ -76,7 +80,11 @@ export function controls(camera, surface, stick, lift, toggle, reset) {
       const speed=2.3/Math.max(320,Math.min(surface.clientHeight,surface.clientWidth))/camera.zoom
       camera.look((old[0]-e.clientX)*speed,(e.clientY-old[1])*speed)
     }
-  },e=>fingers.delete(e.pointerId))
+  },e=>{
+    if(!fingers.delete(e.pointerId))return
+    if(tapStart && e.type==='pointerup' && nearStart(e) && e.timeStamp-tapStart.timeStamp<500)tap?.()
+    tapStart=null
+  })
   surface.addEventListener('wheel',e=>{
     e.preventDefault()
     camera.magnify(Math.exp(-Math.sign(e.deltaY)*.1))

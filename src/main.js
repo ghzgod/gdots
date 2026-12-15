@@ -1,12 +1,12 @@
 import '@fontsource/barlow-condensed/latin-600.css'
-import {House,DoorOpen,CarFront,Warehouse,PanelsTopLeft,Fence,TreeDeciduous,Trees,Sprout,Route,Sun,Moon,CloudSun,CircleHelp,ChevronLeft,ChevronRight,ArrowUp,ArrowDown,X,Eye,Footprints,RotateCcw,Mountain,View} from 'lucide'
+import {House,DoorOpen,CarFront,Warehouse,PanelsTopLeft,Fence,TreeDeciduous,Trees,Sprout,Route,Sun,Moon,CloudSun,CircleHelp,ChevronLeft,ChevronRight,ArrowUp,ArrowDown,X,Eye,EyeOff,Footprints,RotateCcw,Mountain,View} from 'lucide'
 import {Camera,stops} from './camera.js'
 import {controls} from './input.js'
 import {conditions} from './conditions.js'
 import {viewer} from './viewer.js'
 
 const byId=id=>document.getElementById(id)
-const icons={House,DoorOpen,CarFront,Warehouse,PanelsTopLeft,Fence,TreeDeciduous,Trees,Sprout,Route,Sun,Moon,CloudSun,CircleHelp,ChevronLeft,ChevronRight,ArrowUp,ArrowDown,X,Eye,Footprints,RotateCcw,Mountain,View}
+const icons={House,DoorOpen,CarFront,Warehouse,PanelsTopLeft,Fence,TreeDeciduous,Trees,Sprout,Route,Sun,Moon,CloudSun,CircleHelp,ChevronLeft,ChevronRight,ArrowUp,ArrowDown,X,Eye,EyeOff,Footprints,RotateCcw,Mountain,View}
 function icon(name) {
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
   svg.setAttribute('viewBox','0 0 24 24')
@@ -37,13 +37,39 @@ byId('theme').onclick=()=>{
 const camera=new Camera()
 const surface=byId('surface'),strip=byId('stops'),mode=byId('mode')
 const tourLabel=surface.getAttribute('aria-label')
-const input=controls(camera,surface,byId('stick'),byId('lift'),toggle,()=>visit(camera.index))
+const input=controls(camera,surface,byId('stick'),byId('lift'),toggle,()=>visit(camera.index),showUI)
 const weather=conditions(byId('conditions'),byId('daylight'),byId('clock'))
 const touch=matchMedia('(any-pointer: coarse)')
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 const symbols=['House','DoorOpen','CarFront','Warehouse','PanelsTopLeft','Route','Fence','Sprout','Trees','TreeDeciduous','Mountain','View','Route']
 let timer
+const hideUI=byId('hide-ui')
+function showUI(){
+  if(!document.body.classList.contains('ui-hidden'))return
+  document.body.classList.remove('ui-hidden')
+  surface.setAttribute('role','region')
+  syncCamera()
+  strip.children[camera.index].scrollIntoView({block:'nearest',inline:'center',behavior:'instant'})
+  hideUI.focus({preventScroll:true})
+}
+hideUI.onclick=()=>{
+  input.halt()
+  byId('hint').hidden=true
+  document.body.classList.add('ui-hidden')
+  surface.setAttribute('role','button')
+  syncCamera()
+  surface.focus({preventScroll:true})
+}
+surface.addEventListener('keydown',e=>{
+  if(document.body.classList.contains('ui-hidden') && ['Escape','Enter',' '].includes(e.key)){
+    e.preventDefault()
+    e.stopPropagation()
+    showUI()
+  }
+})
+surface.addEventListener('click',e=>{if(e.detail===0)showUI()})
 function hint(text) {
+  if(document.body.classList.contains('ui-hidden'))return
   const el=byId('hint')
   el.textContent=text
   el.hidden=false
@@ -51,7 +77,8 @@ function hint(text) {
   timer=setTimeout(()=>el.hidden=true,4200)
 }
 function syncCamera() {
-  surface.setAttribute('aria-label',stops[camera.index][0]+'. '+tourLabel)
+  const label=document.body.classList.contains('ui-hidden')?'Tap to show controls.':tourLabel
+  surface.setAttribute('aria-label',stops[camera.index][0]+'. '+label)
   mode.replaceChildren(icon(camera.free?'Footprints':'Eye'),camera.free?'Walk':'Free look')
   mode.title=camera.free?'Return to ground level (F)':'Fly freely (F)'
   byId('lift').hidden=!camera.free
@@ -110,6 +137,8 @@ for(const [trigger,id] of [['help','guide'],['weather','conditions']]){
 const message=byId('message'),retry=byId('retry')
 retry.onclick=()=>location.reload()
 viewer(surface,camera,input,weather,state=>{
+  hideUI.disabled=state!=='ready'
+  if(state!=='ready')showUI()
   const busy=state==='loading'
   surface.setAttribute('aria-busy',String(busy))
   message.hidden=state==='ready'

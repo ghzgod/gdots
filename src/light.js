@@ -67,11 +67,9 @@ function meshes(gl, yard) {
   })
 }
 
-export async function createLight(canvas) {
-  const gl = canvas.getContext('webgl2',{alpha:false,antialias:true})
-  if (!gl) throw Error('Enable hardware acceleration or open this tour in another browser.')
+function link(gl,frag) {
   const program = gl.createProgram()
-  for (const [kind,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+  for (const [kind,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,frag]]) {
     const shader = gl.createShader(kind)
     gl.shaderSource(shader,source)
     gl.compileShader(shader)
@@ -81,13 +79,75 @@ export async function createLight(canvas) {
   }
   gl.linkProgram(program)
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program))
+  return program
+}
+
+// The buildings and trees stay put. Refresh their shadow map only when the sun moves.
+function shadowMap(gl,program,draw,maskUnit,unit) {
+  const depth=link(gl,`#version 300 es
+    precision highp float;
+    in vec2 atlas;
+    flat in vec4 paint;
+    uniform sampler2D mask;
+    void main(){
+      if(paint.a>=30. && texture(mask,atlas).b<.48)discard;
+    }`)
+  const size=2048
+  gl.activeTexture(gl.TEXTURE0+unit)
+  const texture=gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D,texture)
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT24,size,size)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE)
+  gl.uniform1i(gl.getUniformLocation(program,'shadows'),unit)
+  const buffer=gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER,buffer)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,texture,0)
+  gl.drawBuffers([gl.NONE])
+  gl.readBuffer(gl.NONE)
+  const supported=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+  const center=new Vector3(0,5,0)
+  const transform=gl.getUniformLocation(program,'lightVP')
+  let lastDay,lastHour
+  return (s,direction)=>{
+    if(!supported || direction[2]<=0 || (s.day===lastDay && s.hour===lastHour))return
+    lastDay=s.day
+    lastHour=s.hour
+    const eye=new Vector3(...direction).multiplyScalar(110).add(center)
+    const vp=new Matrix4().makeOrthographic(-54,54,54,-54,1,230,2000,false)
+    vp.multiply(new Matrix4().lookAt(eye,center,up).setPosition(eye).invert())
+    gl.uniformMatrix4fv(transform,false,vp.elements)
+    gl.useProgram(depth)
+    gl.uniformMatrix4fv(gl.getUniformLocation(depth,'vp'),false,vp.elements)
+    gl.uniform3f(gl.getUniformLocation(depth,'eye'),eye.x,eye.y,eye.z)
+    gl.uniform1i(gl.getUniformLocation(depth,'mask'),maskUnit)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,buffer)
+    gl.viewport(0,0,size,size)
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.enable(gl.POLYGON_OFFSET_FILL)
+    gl.polygonOffset(1.5,3)
+    draw()
+    gl.disable(gl.POLYGON_OFFSET_FILL)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+    gl.useProgram(program)
+  }
+}
+
+export async function createLight(canvas) {
+  const gl = canvas.getContext('webgl2',{alpha:false,antialias:true})
+  if (!gl) throw Error('Enable hardware acceleration or open this tour in another browser.')
+  const program=link(gl,fragment)
   gl.useProgram(program)
   gl.enable(gl.DEPTH_TEST)
-  const names = ['vp','inverseVP','sky','eye','light','weather','wind','time']
+  const names = ['vp','inverseVP','sky','eye','light','weather','wind','time','cloudDistance']
   const u = Object.fromEntries(names.map(k=>[k,gl.getUniformLocation(program,k)]))
-  const assets = {lawn:'grass.jpg',brick:'brick_wall_001.jpg',roof:'grey_roof_01.jpg',stone:'brushed_concrete.jpg',
+  const assets = {lawn:'field/ground/grass_color.jpg',brick:'brick_wall_001.jpg',roof:'grey_roof_01.jpg',stone:'brushed_concrete.jpg',
     trees:'field/trees/trees_albedo.jpg',mask:'field/trees/trees_hint.png',paths:null}
   const yard = getYard()
+  const filter=gl.getExtension('EXT_texture_filter_anisotropic')
+  const samples=filter && Math.min(4,gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT))
   await Promise.all(Object.entries(assets).map(async ([key,url],i)=>{
     let image
     if (url) {
@@ -103,38 +163,47 @@ export async function createLight(canvas) {
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,size,size,0,gl.RGBA,gl.UNSIGNED_BYTE,data)
     }
     gl.generateMipmap(gl.TEXTURE_2D)
+    if(filter)gl.texParameterf(gl.TEXTURE_2D,filter.TEXTURE_MAX_ANISOTROPY_EXT,samples)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
     gl.uniform1i(gl.getUniformLocation(program,key),i)
   }))
   const batches = meshes(gl,yard)
+  function draw(){
+    for (const {vao,vertices,count} of batches) {
+      gl.bindVertexArray(vao)
+      gl.drawArraysInstanced(gl.TRIANGLES,0,vertices,count)
+    }
+  }
+  const units=Object.keys(assets)
+  const shade=shadowMap(gl,program,draw,units.indexOf('mask'),units.length)
   return {
-    render({eye,target,fov,s,wind,time}) {
-      const scale = Math.min(devicePixelRatio, 1.65, Math.sqrt(1800000/(canvas.clientWidth*canvas.clientHeight)))
+    render({eye,target,fov,s,wind,time,cloudDistance}) {
+      const scale = Math.min(devicePixelRatio, 2, Math.sqrt(1800000/(canvas.clientWidth*canvas.clientHeight)))
       const width = Math.max(1,Math.round(canvas.clientWidth*scale))
       const height = Math.max(1,Math.round(canvas.clientHeight*scale))
       if (canvas.width!==width || canvas.height!==height) { canvas.width=width; canvas.height=height }
       const h=.04*Math.tan(fov/2), w=h*width/height
       const vp=new Matrix4().makePerspective(-w,w,h,-h,.04,550,2000,false)
       vp.multiply(new Matrix4().lookAt(new Vector3(...eye),new Vector3(...target),up).setPosition(...eye).invert())
+      const direction=sun(s)
+      shade(s,direction)
       gl.viewport(0,0,width,height)
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
       gl.uniformMatrix4fv(u.vp,false,vp.elements)
       gl.uniformMatrix4fv(u.inverseVP,false,vp.clone().invert().elements)
       gl.uniform3fv(u.eye,eye)
-      gl.uniform3fv(u.light,sun(s))
+      gl.uniform3fv(u.light,direction)
       gl.uniform3f(u.weather,s.cloud/100,s.haze/100,s.rain/100)
       gl.uniform1f(u.wind,wind)
       gl.uniform1f(u.time,time)
+      gl.uniform1f(u.cloudDistance,cloudDistance)
       gl.bindVertexArray(null)
       gl.uniform1i(u.sky,1)
       gl.depthMask(false)
       gl.drawArrays(gl.TRIANGLES,0,3)
       gl.depthMask(true)
       gl.uniform1i(u.sky,0)
-      for (const {vao,vertices,count} of batches) {
-        gl.bindVertexArray(vao)
-        gl.drawArraysInstanced(gl.TRIANGLES,0,vertices,count)
-      }
+      draw()
     },
     hasColor: () => {
       const rgba=new Uint8Array(4)

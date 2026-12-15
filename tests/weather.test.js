@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWeather, isDaytime, sun } from '../src/weather.js'
+import { advanceClouds, createWeather, isDaytime, sun } from '../src/weather.js'
 
 const response = (values = {}) => ({
   ok: true,
@@ -19,6 +19,27 @@ function setup(t, fetch, changed) {
   t.after(() => weather.stop())
   return weather
 }
+
+test('gusts and weather changes alter cloud speed without reversing or jumping', () => {
+  let distance = 10000
+  for (const wind of [5, 7, 9, 7, 5, 0, 15, 0]) {
+    const next = advanceClouds(distance, wind, 1 / 60)
+    assert.ok(next > distance)
+    assert.ok(Math.abs(next - distance - (wind * 1.8 + 2) / 60) < 1e-10)
+    distance = next
+  }
+})
+
+test('cloud travel is frame-rate independent and bounded on tab resume', () => {
+  for (const fps of [10, 30, 60, 120]) {
+    let distance = 0
+    for (let i = 0; i < fps; i++) distance = advanceClouds(distance, 5, 1 / fps)
+    assert.ok(Math.abs(distance - 11) < 1e-10)
+  }
+  assert.equal(advanceClouds(10, 5, 60), 11.1)
+  assert.equal(advanceClouds(10, 5, 0), 10)
+  assert.equal(advanceClouds(10, 5, -1), 10)
+})
 
 test('the button follows the seasonal sun, including dawn and dusk', () => {
   for (const day of [1, 80, 172, 266, 355, 366]) {

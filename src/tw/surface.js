@@ -310,7 +310,9 @@ export class TwField {
 		const scale = MathUtils.clamp( Math.round( v * 20 ) / 20, 0.5, 1 );
 		this.quality.scale = scale;
 		this.post.setScale( scale );
-		this.clouds.resolutionScale = scale;
+		// Changing the cloud buffer discards its temporal history. Keep it stable
+		// while the scene adapts to frame rate, with a separate pixel budget.
+		this.clouds.resolutionScale = Math.min( 1, Math.sqrt( 1100000 / ( this.engine.width * this.engine.height ) ) );
 
 	}
 
