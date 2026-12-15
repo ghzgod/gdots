@@ -1,49 +1,80 @@
 import {createScene} from './scene.js'
 import {createLight} from './light.js'
 
-// A canvas cannot switch APIs once a context has been acquired.
-export async function viewer(surface,camera,input,s,ready,failed) {
+export function viewer(surface,camera,input,s,status) {
   let canvas=surface.querySelector('canvas')
-  let renderer,frame,previous=0,light=false
-  async function start(simple) {
-    light=simple
-    try {
-      if(simple){
-        const fresh=canvas.cloneNode(false)
-        canvas.replaceWith(fresh)
-        canvas=fresh
-        renderer=await createLight(canvas)
-        canvas.addEventListener('webglcontextlost',()=>{
-          cancelAnimationFrame(frame)
-          input.halt()
-          failed()
-        },{once:true})
-      } else renderer=await createScene(canvas)
-      canvas.dataset.renderer=light?'webgl2':'webgpu'
+  const simple=!navigator.gpu || matchMedia('(pointer: coarse)').matches ||
+    new URLSearchParams(location.search).get('renderer')==='webgl2'
+  start(simple)
+
+  async function start(light) {
+    let renderer,frame,previous=0,closed=false,ready=false
+    let checking=false,nextCheck=0,blanks=0
+    input.halt()
+    status('loading')
+    // Each renderer gets a fresh canvas and a bounded time to show the house.
+    if(light){
+      const fresh=canvas.cloneNode(false)
+      fresh.removeAttribute('data-loaded')
+      canvas.replaceWith(fresh)
+      canvas=fresh
+    }
+    canvas.dataset.renderer=light?'webgl2':'webgpu'
+    const timeout=setTimeout(recover,light?20000:15000)
+    function recover(){
+      if(closed)return
+      closed=true
+      clearTimeout(timeout)
+      cancelAnimationFrame(frame)
+      input.halt()
+      renderer?.close()
+      if(light)status('error')
+      else start(true)
+    }
+    function checked(visible) {
+      if(closed)return
+      checking=false
+      if(!visible){
+        if(++blanks>=3)return recover()
+        nextCheck=0
+        return
+      }
+      blanks=0
+      if(!ready){
+        ready=true
+        clearTimeout(timeout)
+        canvas.dataset.loaded='true'
+        status('ready')
+      }
+    }
+    function draw(now) {
+      if(closed)return
+      const dt=previous?Math.min(.1,(now-previous)/1000):0
+      previous=now
+      const time=now/1000
+      camera.update(dt,input.read())
+      const wind=s.wind*(1+s.gust*.005*(1+Math.sin(time*1.72)))
+      try {
+        renderer.render({...camera.view(surface.clientWidth/Math.max(1,surface.clientHeight)),s,wind,time})
+        // Check in the draw task, before the browser discards the back buffer.
+        if(!checking && now>=nextCheck){
+          checking=true
+          nextCheck=now+4000
+          Promise.resolve(renderer.hasColor()).then(checked,recover)
+        }
+      }catch{
+        recover()
+        return
+      }
       frame=requestAnimationFrame(draw)
-    } catch {
-      if(!simple) return start(true)
-      failed()
+    }
+    try{
+      renderer=await (light?createLight(canvas):createScene(canvas))
+      if(closed){renderer.close();return}
+      if(light)canvas.addEventListener('webglcontextlost',recover,{once:true})
+      frame=requestAnimationFrame(draw)
+    }catch{
+      recover()
     }
   }
-  function draw(now) {
-    const dt=previous ? Math.min(.1,(now-previous)/1000) : 0
-    previous=now
-    const time=now/1000
-    camera.update(dt,input.read())
-    const wind=s.wind*(1+s.gust*.005*(1+Math.sin(time*1.72)))
-    try {
-      renderer.render({...camera.view(surface.clientWidth/Math.max(1,surface.clientHeight)),s,wind,time})
-    } catch {
-      if(light) return failed()
-      renderer.close()
-      return start(true)
-    }
-    if(!canvas.dataset.loaded){
-      canvas.dataset.loaded='true'
-      ready()
-    }
-    frame=requestAnimationFrame(draw)
-  }
-  return start(!navigator.gpu || matchMedia('(pointer: coarse)').matches)
 }

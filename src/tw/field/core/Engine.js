@@ -30,7 +30,7 @@ export class Engine {
 			// a device made for another canvas: draw into this one
 			GPU.canvas = canvas;
 			GPU.context = canvas.getContext( 'webgpu' );
-			GPU.context.configure( { device: GPU.device, format: GPU.format, alphaMode: 'opaque', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST } );
+			GPU.context.configure( { device: GPU.device, format: GPU.format, alphaMode: 'opaque', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC } );
 
 		}
 

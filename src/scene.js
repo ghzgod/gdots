@@ -28,6 +28,7 @@ export async function createScene(canvas) {
     render({ eye, target, fov, s, wind }) {
       field.render({ eye, target, fov, s, wind: wind ?? s.wind, list, origin, up })
     },
+    hasColor: () => field.hasColor(),
     close() {
       field.close()
     }

@@ -1,5 +1,6 @@
 import vertex from './light.vert?raw'
 import fragment from './light.frag?raw'
+import { points, hasColor } from './frame.js'
 import { sun } from './weather.js'
 import { getYard } from './scene.js'
 import { Matrix4, Vector3 } from './tw/engine/math/index.js'
@@ -134,6 +135,14 @@ export async function createLight(canvas) {
         gl.bindVertexArray(vao)
         gl.drawArraysInstanced(gl.TRIANGLES,0,vertices,count)
       }
+    },
+    hasColor: () => {
+      const rgba=new Uint8Array(4)
+      for(const [x,y] of points) {
+        gl.readPixels(Math.floor(gl.drawingBufferWidth*x),Math.floor(gl.drawingBufferHeight*y),1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+        if(hasColor(rgba))return true
+      }
+      return false
     },
     close(){gl.getExtension('WEBGL_lose_context')?.loseContext()}
   }

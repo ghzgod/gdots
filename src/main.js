@@ -107,18 +107,16 @@ for(const [trigger,id] of [['help','guide'],['weather','conditions']]){
 
 const message=byId('message'),retry=byId('retry')
 retry.onclick=()=>location.reload()
-const loading=setTimeout(()=>{
-  message.firstElementChild.textContent='The house is taking longer to load.'
-  retry.hidden=false
-},18000)
-viewer(surface,camera,input,weather,()=>{
-  clearTimeout(loading)
-  message.hidden=true
-  if(!document.querySelector('dialog[open]'))hint(touch.matches?'Stick to move · Drag to look · Pinch to zoom':'W A S D to walk · Drag to look · Scroll to zoom')
-},()=>{
-  clearTimeout(loading)
-  input.halt()
-  message.hidden=false
-  message.firstElementChild.textContent='The 3D view couldn’t start. Check your connection and browser graphics settings.'
-  retry.hidden=false
+viewer(surface,camera,input,weather,state=>{
+  const busy=state==='loading'
+  surface.setAttribute('aria-busy',String(busy))
+  message.hidden=state==='ready'
+  message.toggleAttribute('data-loading',busy)
+  retry.hidden=state!=='error'
+  if(state==='ready'){
+    if(!document.querySelector('dialog[open]'))hint(touch.matches?'Stick to move · Drag to look · Pinch to zoom':'W A S D to walk · Drag to look · Scroll to zoom')
+  }else{
+    byId('hint').hidden=true
+    message.firstElementChild.textContent=busy?'Loading…':'The house couldn’t be displayed. Check your connection and browser graphics settings.'
+  }
 })

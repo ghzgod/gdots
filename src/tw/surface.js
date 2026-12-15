@@ -19,6 +19,7 @@ import { PostFX } from './field/post/PostFX.js';
 import { updateCameraVelocity, resetCameraVelocity } from './field/post/CameraVelocity.js';
 import { Vegetation } from './field/world/Vegetation.js';
 import { Rain } from './field/Rain.js';
+import { checkOutput } from '../frame.js';
 import { sun } from '../weather.js';
 import { Items, loadFacade } from './items.js';
 import { createTown, townTrees, townInfo } from './town.js';
@@ -49,7 +50,6 @@ export class TwField {
 		this._last = 0;
 		this._eye = new Vector3();
 		this.trees = trees;
-		this.frames = 0;
 
 	}
 
@@ -331,7 +331,12 @@ export class TwField {
 		this._last = now;
 		if ( c.clientWidth !== this.engine.cssWidth || c.clientHeight !== this.engine.cssHeight ) this.engine.resize();
 		this.step( dt, v );
-		if ( ++ this.frames === 2 ) c.dataset.ready = 'true';
+	}
+
+	hasColor() {
+
+		return checkOutput( GPU );
+
 	}
 
 }

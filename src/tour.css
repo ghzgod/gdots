@@ -244,3 +244,24 @@ dialog > button { border: 1px solid var(--line); width: 100%; margin-top: 8px }
 @media(prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto }
 }
+#message[data-loading] {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 20px 24px;
+  font-weight: 600;
+}
+#message[data-loading]::before {
+  content: "";
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 4px solid color-mix(in srgb,var(--ink) 16%,var(--panel));
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  animation: load-turn .85s linear infinite;
+}
+@keyframes load-turn { to { transform: rotate(1turn) } }
+@media(prefers-reduced-motion:reduce) {
+  #message[data-loading]::before { animation:none }
+}
