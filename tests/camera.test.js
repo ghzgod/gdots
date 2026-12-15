@@ -35,6 +35,35 @@ test('Resetting the hidden desktop joystick keeps the camera stationary and usab
   assert.equal(input.read().right,0)
 })
 
+test('Free look follows the mouse in both axes at consistent sensitivity and stops on release',t=>{
+  const {c,surface}=setupControls(t)
+  const send=(type,x,y,pointerType='mouse')=>surface.dispatchEvent(Object.assign(
+    new Event(type),{button:0,pointerId:1,pointerType,clientX:x,clientY:y}))
+  c.toggle()
+  const start=c.pitch
+  send('pointerdown',200,200)
+  send('pointermove',300,150)
+  const yaw=c.az, pitch=c.pitch
+  assert.ok(yaw>0 && pitch>start,'right and up should turn right and up')
+  send('pointerup',300,150)
+  send('pointermove',80,300)
+  assert.deepEqual([c.az,c.pitch],[yaw,pitch])
+  surface.clientWidth=1600
+  send('pointerdown',300,150)
+  send('pointermove',200,200)
+  assert.ok(Math.abs(c.az)<1e-10 && Math.abs(c.pitch-start)<1e-10)
+  send('pointercancel',200,200)
+  c.magnify(2)
+  send('pointerdown',200,200)
+  send('pointermove',300,150)
+  assert.ok(Math.abs(c.az-yaw/2)<1e-10)
+  send('pointerup',300,150)
+  const before=c.az
+  send('pointerdown',200,200,'touch')
+  send('pointermove',300,200,'touch')
+  assert.ok(c.az<before,'touch still pulls the scene')
+})
+
 test('Only a single tap restores controls after hiding the interface',t=>{
   let taps=0
   const {c,input,surface}=setupControls(t,()=>taps++)

@@ -77,8 +77,10 @@ export function controls(camera, surface, stick, lift, toggle, reset, tap) {
     fingers.set(e.pointerId,position(e))
     if(before)camera.magnify(distance()/before)
     else {
-      const speed=2.3/Math.max(320,Math.min(surface.clientHeight,surface.clientWidth))/camera.zoom
-      camera.look((old[0]-e.clientX)*speed,(e.clientY-old[1])*speed)
+      // In Free look the mouse steers the camera. Walking and touch drag the scene.
+      const steer=camera.free && e.pointerType==='mouse'
+      const speed=(steer ? .0025 : -2.3/Math.max(320,Math.min(surface.clientHeight,surface.clientWidth)))/camera.zoom
+      camera.look((e.clientX-old[0])*speed,(old[1]-e.clientY)*speed)
     }
   },e=>{
     if(!fingers.delete(e.pointerId))return
