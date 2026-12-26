@@ -30,7 +30,7 @@ function derive( src, name, extra = {} ) {
 
 	const tex = src.bindings.facadeTex.texture;
 	return new Material( {
-		name, side: src.side, textures: { facadeTex: tex }, varyings: src.varyings, vertex: src.vertex,
+		name, side: src.side, textures: { facadeTex: tex }, varyings: src.varyings, vertex: src.vertex, uniforms: { lamp: [ 'f32', 0 ] },
 		surface: src.surface.replace( DISCARD, '\n' ), vertexColors: true, ...extra,
 	} );
 

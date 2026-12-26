@@ -40,6 +40,9 @@ const BLADES = 7; // per clump
 const BLADE_TIER = [ 0, 0, 1, 1, 2, 2, 2 ];
 // blades per clump in each tier (coverage compensation)
 const TIER_N = [ 2, 2, 3 ];
+// short fine blades that fill the sward between the clumps, only around the viewer
+const FINE = 6;
+export const FADE_T3 = [ 7, 14 ];
 const OATS = 12; // sea oat slots per cell
 const VINES = 28; // creeper slots per cell
 
@@ -261,6 +264,13 @@ function clumpParams( seed ) {
 
 		}
 
+		for ( let k = 0; k < FINE; k ++ ) {
+
+			const az = rand() * Math.PI * 2, at = rand() * Math.PI * 2, far = 0.04 + 0.13 * Math.sqrt( rand() );
+			blades.push( { dx: Math.cos( az ), dz: Math.sin( az ), lean: 0.15 + 0.6 * rand(), h: 0.42 + 0.4 * rand(), curve: 0.2 + 0.4 * rand(), rnd: rand(), base: [ Math.cos( at ) * far, Math.sin( at ) * far ], tier: 3 } );
+
+		}
+
 		return { x, z, slotRand, blades };
 
 	} );
@@ -272,7 +282,7 @@ function buildPatch( level, clumps, seed = 7 ) {
 
 	const b = new PatchBuilder();
 	const rows = [ [ 0, 0.3, 0.62, 1 ], [ 0, 0.55, 1 ], [ 0, 1 ] ][ level ];
-	const maxTier = 2 - level;
+	const maxTier = [ 3, 1, 0 ][ level ];
 
 	for ( const c of clumps ) {
 
@@ -280,7 +290,7 @@ function buildPatch( level, clumps, seed = 7 ) {
 		for ( const bl of c.blades ) {
 
 			if ( bl.tier > maxTier ) continue;
-			b.blade( slot, KIND.GRASS, rows, 0.012, bl.dx, bl.dz, bl.lean, bl.h, bl.curve, bl.rnd, bl.base, bl.tier );
+			b.blade( slot, KIND.GRASS, bl.tier === 3 ? [ 0, 0.55, 1 ] : rows, 0.012, bl.dx, bl.dz, bl.lean, bl.h, bl.curve, bl.rnd, bl.base, bl.tier );
 
 		}
 
@@ -689,8 +699,9 @@ fn vegMeadowTone( mA: f32, mB: f32, slope: f32, south: f32 ) -> VegMeadow {
 fn vegGrassTierFade( tier: f32, d: f32, cut: f32 ) -> f32 {
 	let f2 = 1.0 - smoothstep( ${ f( FADE_T2[ 0 ] ) }, ${ f( FADE_T2[ 1 ] ) }, d );
 	let f1 = 1.0 - smoothstep( ${ f( FADE_T1[ 0 ] ) }, ${ f( FADE_T1[ 1 ] ) }, d );
+	let f3 = 1.0 - smoothstep( ${ f( FADE_T3[ 0 ] ) }, ${ f( FADE_T3[ 1 ] ) }, d );
 	let f0 = 1.0 - smoothstep( cut - 5.0, cut, d );
-	return select( select( f0, f1, tier > 0.5 ), f2, tier > 1.5 );
+	return select( select( select( f0, f1, tier > 0.5 ), f2, tier > 1.5 ), f3, tier > 2.5 );
 }
 `,
 } );
@@ -889,7 +900,7 @@ function createGrassMaterial( field ) {
 	let petal = select( select( select( ${ C( 0xf3efe2 ) }, ${ C( 0xe7c52a ) }, fk > 0.45 ), ${ C( 0x8d6cc4 ) }, fk > 0.7 ), ${ C( 0xd57b98 ) }, fk > 0.88 );
 	let flower = mix( petal, ${ C( 0xe3b52a ) }, smoothstep( 0.55, 0.9, heart ) * select( 0.0, 1.0, fk < 0.45 ) );
 	let c = select( select( select( select( flower, vine, kind < 3.5 ), oatHead, kind < 2.5 ), oatStalk, kind < 1.5 ), grass, kind < 0.5 );
-	let albedo = c * select( 1.0, ao, kind < 2.5 ) * select( vec3f( 1.0 ), vec3f( 0.76, 1.0, 0.93 ), kind < 0.5 );
+	let albedo = c * select( 1.0, ao, kind < 2.5 ) * select( vec3f( 1.0 ), vec3f( 0.97, 0.96, 0.84 ), kind < 0.5 );
 	s.albedo = albedo;
 	s.roughness = select( 0.8, 0.45, kind > 2.5 && kind < 3.5 );
 	s.metalness = 0.0;
@@ -898,7 +909,7 @@ function createGrassMaterial( field ) {
 	// back-lit thin blades glow (evaluated in the lighting model with the shadowed light, so
 	// grass in shadow does not)
 	let back = pow( sat( dot( - in.V, frame.sunDir ) ), 4.0 );
-	s.translucency = albedo * vec3f( 1.1, 1.3, 0.6 ) * ( back * 0.3 * smoothstep( 0.2, 1.0, hf ) ) * ( 1.0 - frame.night );
+	s.translucency = albedo * vec3f( 1.1, 1.2, 0.6 ) * ( back * 0.3 * smoothstep( 0.2, 1.0, hf ) ) * ( 1.0 - frame.night );
 `,
 	} );
 	return mat;

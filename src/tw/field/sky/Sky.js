@@ -45,11 +45,13 @@ export class Sky {
 			sunDiskIntensity: [ 'f32', 1 ],
 			starIntensity: [ 'f32', 0 ],
 			overcast: [ 'f32', 0 ],
+			deckLight: [ 'f32', 0 ], // sunlight that comes through the cloud deck, as radiance
 		}, { label: 'sky' } );
 		this.sunDiskIntensity = this.params.fields.sunDiskIntensity;
 		this.moonDir = this.params.fields.moonDir;
 		this.starIntensity = this.params.fields.starIntensity;
 		this.overcast = this.params.fields.overcast;
+		this.deckLight = this.params.fields.deckLight;
 		this._module = null;
 		this._background = null;
 
@@ -180,8 +182,8 @@ fn skyApplyDeck( dir: vec3f, L: vec3f ) -> vec3f {
 	for ( var i = 0; i < 4; i++ ) { n += skyDeckNoise( q ) * a; q = q * 2.07 + 11.3; a *= 0.5; }
 	let mott = 0.78 + 0.42 * n;
 	let grad = mix( 0.62, 1.0, smoothstep( 0.0, 0.7, h ) );
-	let deck = vec3f( 0.93, 0.97, 1.04 ) * lum * 0.85 * grad * mott;
-	return mix( L, deck, k * 0.96 );
+	let deck = vec3f( 0.95, 0.98, 1.03 ) * ( lum * 0.85 + skyParams.deckLight ) * grad * mott;
+	return mix( L, deck, k );
 }
 
 // Everything behind the clouds except the sun and moon disks. The night terms are only

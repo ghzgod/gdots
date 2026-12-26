@@ -14,19 +14,17 @@ export async function createScene(canvas) {
   if (!navigator.gpu) throw new Error('WebGPU unavailable')
   const { TwField } = await import('./tw/surface.js')
   const objects = getYard()
-  const field = new TwField(canvas, objects.trees)
+  // Keep the complete yard in the shadow pass, including objects behind the eye.
+  const field = new TwField(canvas, objects.trees, objects(origin, origin, up))
   try {
     await field.init()
   } catch (error) {
     field.close()
     throw error
   }
-
-  // Keep the complete yard in the shadow pass, including objects behind the eye.
-  const list = objects(origin, origin, up)
   return {
     render({ eye, target, fov, s, wind }) {
-      field.render({ eye, target, fov, s, wind: wind ?? s.wind, list, origin, up })
+      field.render({ eye, target, fov, s, wind: wind ?? s.wind, list: field.list, origin, up })
     },
     hasColor: () => field.hasColor(),
     close() {

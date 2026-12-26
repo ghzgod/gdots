@@ -320,7 +320,8 @@ struct FragOut {
 #endif
 	var s = surfaceOf( in );
 #if ALPHA_TEST
-	if ( s.alpha < mat.alphaTest ) { discard; }
+	// leave at once: a discarded pixel would otherwise still run all of the lighting below
+	if ( s.alpha < mat.alphaTest ) { discard; return FragOut(); }
 #endif
 	s.normal = normalize( s.normal );
 	s.clearcoatNormal = normalize( s.clearcoatNormal );

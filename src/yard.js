@@ -10,7 +10,9 @@ const TAUc=Math.PI*2
 const lowBall=smoothLathe(Array.from({length:13},(_,i)=>[sin(PI*i/12),-cos(PI*i/12)]),28)
 const stick=smoothLathe([[0,0,1],[1,0,1],[.7,1,1],[0,1,1]],10)
 const rod=smoothLathe([[0,0,1],[1,0,1],[1,1,1],[0,1,1]],28)
-const leafG=leaf(false),bladeG=leaf(true)
+// small round things and the dark hearts of shrubs need far fewer sides
+const seedBall=smoothLathe(Array.from({length:8},(_,i)=>[sin(PI*i/7),-cos(PI*i/7)]),14)
+const leafG=leaf(false),leafS=leaf(false,3),leafIn=leaf(false,2),bladeG=leaf(true)
 const potG=smoothLathe([[0,0,1],[.1,0,1],[.14,.012],[.185,.18],[.207,.26],[.216,.285],[.224,.3],[.222,.315],[.212,.323],[.2,.32],[.192,.306,1],[.18,.285,1],[.165,.25,1]],40)
 const soilG=smoothLathe([[0,.268,1],[.1,.265],[.17,.255],[.176,.24,1],[0,.24,1]],28)
 const sq=(h,z)=>Array.from({length:48},(_,i)=>{const a=TAUc*i/48,c=cos(a),s2=sin(a);return [h*Math.sign(c)*Math.pow(Math.abs(c),.25),h*Math.sign(s2)*Math.pow(Math.abs(s2),.25),z]})
@@ -36,13 +38,18 @@ export function site(){
  // Soft foliage mass: a dark smooth core inside a shell of leaves, irregular silhouette, sun-lit on top
  const oval=(x,y,z,a,b,c,color)=>{
   const r=(a+b+c)/3
-  draw(lowBall,T(x,y,z).multiply(S(a*.9,b*.9,c*.9)),tint(color,.5),0)
+  draw(seedBall,T(x,y,z).multiply(S(a*.8,b*.8,c*.8)),tint(color,.34),22)
   if(r<.12)return
   const ls=Math.min(.2,Math.max(.07,.75*r)),count=Math.min(r<.3?28:200,Math.round(12.6*r*r/(ls*ls*.3)))
   for(let i=0;i<count;i++){
    const u=rnd()*1.3-.3,th=rnd()*TAU,rr=Math.sqrt(1-u*u),d=[rr*cos(th),rr*sin(th),u]
    const nx=d[0]/a,ny=d[1]/b,nz=d[2]/c,nl=hypot(nx,ny,nz),len=ls*(.75+.5*rnd())
-   leafAt(x+a*d[0]*.93,y+b*d[1]*.93,z+c*d[2]*.93,Math.atan2(nx,-ny),Math.acos(Math.max(-1,Math.min(1,nz/nl))),rnd()*TAU,len,len*.6,tint(color,.78+.45*(.5*u+rnd()*.35)))
+   leafAt(x+a*d[0]*.93,y+b*d[1]*.93,z+c*d[2]*.93,Math.atan2(nx,-ny),Math.acos(Math.max(-1,Math.min(1,nz/nl))),rnd()*TAU,len,len*.6,tint(color,.78+.45*(.5*u+rnd()*.35)),leafS)
+  }
+  // a second, deeper layer closes the gaps between them
+  for(let i=0;i<count;i++){
+   const u=1-1.3*(i+.5)/count,th=i*2.39996,rr=Math.sqrt(1-u*u),d=[rr*cos(th),rr*sin(th),u],nx=d[0]/a,ny=d[1]/b,nz=d[2]/c,nl=hypot(nx,ny,nz),len=ls*(.8+.4*((i*.618)%1))
+   leafAt(x+a*d[0]*.8,y+b*d[1]*.8,z+c*d[2]*.8,Math.atan2(nx,-ny)+sin(i*7)*.5,Math.acos(Math.max(-1,Math.min(1,nz/nl)))+cos(i*5)*.4,i*1.7,len,len*.6,tint(color,.5+.3*((i*.382)%1)),leafIn)
   }
  }
  // A rosette or tuft: leaves fanning from one base point
@@ -52,7 +59,7 @@ export function site(){
    leafAt(x+cos(az)*.01,y+sin(az)*.01,z,az+PI,tilt,rnd()*.5,l,l*wid,tint(c,.8+.4*rnd()),g)
   }
  }
- const flower=(x,y,z,r,c)=>draw(lowBall,T(x,y,z).multiply(S(r,r,r*.8)),c,21)
+ const flower=(x,y,z,r,c)=>draw(seedBall,T(x,y,z).multiply(S(r,r,r*.8)),c,21)
  // A smooth terracotta or painted pot with a rolled rim, real soil and a leafy plant
  const pot=(x,y,z,s,c,leafc='#466037',n=46,flowers=null)=>{
   draw(potG,T(x,y,z).multiply(S(s,s,s)),c,21)
@@ -257,10 +264,10 @@ export function site(){
   // Porch lanterns, one on each brick return inside the recess, hanging out over the landing near the door head
   for(const [lx,a] of [[X1-.005,-PI/2],[X0+.005,PI/2]]){
    const lb=T(lx,.32,2.75).multiply(R(a))
-   const lk=(x,y,z,w,d,h,c)=>draw(block,lb.clone().multiply(T(x,y,z)).multiply(S(w,d,h)),c,0)
+   const lk=(x,y,z,w,d,h,c,k=0)=>draw(block,lb.clone().multiply(T(x,y,z)).multiply(S(w,d,h)),c,k)
    lk(0,0,0,.15,.04,.31,trim)
    lk(0,-.13,.1,.03,.2,.03,trim)
-   lk(0,-.24,-.1,.14,.14,.32,'#e1ce94')
+   lk(0,-.24,-.1,.14,.14,.32,'#e1ce94',24)
    for(const sx of [-1,1])for(const sy of [-1,1])lk(.065*sx,-.24+.065*sy,-.11,.02,.02,.34,trim)
    lk(0,-.24,.22,.2,.2,.04,trim)
    lk(0,-.24,-.13,.18,.18,.03,trim)
@@ -521,7 +528,7 @@ export function site(){
  cube(-5.9,16.555,ceil,10.72,3.11,.02,'#cfccbc',10)
  cube(-5.9,18.13,ceil,10.8,.04,6.01-ceil,'#5a4030',0)
  for(const x of [-11.28,-.52])cube(x,16.555,ceil,.04,3.11,6.01-ceil,'#5a4030',0)
- for(const x of [-10.4,-8.6,-6.8,-5.0,-3.2,-1.6]){cube(x,17.75,ceil-.028,.2,.2,.028,'#2a2622',0);cube(x,17.75,ceil-.032,.15,.15,.006,'#bdb8a8',0)}
+ for(const x of [-10.4,-8.6,-6.8,-5.0,-3.2,-1.6]){cube(x,17.75,ceil-.028,.2,.2,.028,'#2a2622',0);cube(x,17.75,ceil-.032,.15,.15,.006,'#bdb8a8',24)}
  // the balcony's corner rests on the first porch pillar (pale brick, below): no second pillar inside it
  for(const x of [-11.1,-7.73,-4.37])cube(x,19.1,0,.14,.14,3.04,tan,10)
  // the wall under the balcony is plain stucco with no windows; the riding mower is parked there
@@ -622,7 +629,7 @@ export function site(){
  // the garden path. The cream guardrail follows the stairs beside the pier.
  const railIvory='#f1ead2',metal='#282c29'
  const pipe=(a,b,r=.018,c=railIvory)=>line(a,b,r,c)
- const solidOval=(x,y,z,a,b,c,color)=>draw(lowBall,T(x,y,z).multiply(S(a,b,c)),color)
+ const solidOval=(x,y,z,a,b,c,color,kind=0)=>draw(lowBall,T(x,y,z).multiply(S(a,b,c)),color,kind)
  const deckZ=.675
  cube(.6375,18.3,0,26.225,2.65,.18,stone) // ends at the corner bed: the bed is soil, never slab
  cube(-5.41,19.77,0,14.13,.3,.18,stone) // under the balcony the slab comes a little farther out toward the yard
@@ -642,7 +649,7 @@ export function site(){
  cube(bx1+.025,18.33,3.12,.05,2.66,.36,'#5a4030',0)
  cube(14.055,17.0,3.12,.35,.05,.36,'#5a4030',0)
  // square recessed lights along the soffit: pale lenses in a thin dark rim
- for(const x of [6.0,9.8,13.6]){cube(x,18.5,3.192,.3,.3,.028,'#5a5248',0);cube(x,18.5,3.188,.24,.24,.01,'#d9d5c6',0)}
+ for(const x of [6.0,9.8,13.6]){cube(x,18.5,3.192,.3,.3,.028,'#5a5248',0);cube(x,18.5,3.188,.24,.24,.01,'#d9d5c6',24)}
  for(const x of pillars)cube(x,19.405,0,.45,.45,3.2,'#d6bda3',16)
  {const m0=-1.0,m1=3.0,mc=(m0+m1)/2,mw=m1-m0,pvc='#ecebe4'
   const ye=17.98,ze=3.2
@@ -670,7 +677,7 @@ export function site(){
   draw(rod,align([fx,18.4,3.4],[fx,18.4,3.15],.015),'#2e2620',0)
   draw(lowBall,T(fx,18.4,3.1).multiply(S(.11,.11,.07)),'#2e2620',20)
   for(let b=0;b<5;b++){const a=b*TAU/5+.3;draw(block,T(fx,18.4,3.16).multiply(R(a)).multiply(T(.42,0,0)).multiply(S(.62,.16,.015)),'#3b2f26',0)}
-  draw(lowBall,T(fx,18.4,3.0).multiply(S(.1,.1,.06)),'#f2ead0',21)
+  draw(lowBall,T(fx,18.4,3.0).multiply(S(.1,.1,.06)),'#f2ead0',24)
  }
  // Paired dark glass patio doors, bay windows and lanterns
  {
@@ -703,7 +710,7 @@ export function site(){
  for(const [x,o] of [[7.28,0],[4.47,-1.47]]){
   cube(x,17.13+o,2.66,.14,.15,.25,trim)
   pipe([x,17.13+o,2.96],[x,17.32+o,2.93],.018,wood)
-  solidOval(x,17.31+o,2.776,.084,.085,.134,'#d7c89e')
+  solidOval(x,17.31+o,2.776,.084,.085,.134,'#d7c89e',24)
   for(let k=0;k<4;k++)pipe([x+.081*cos(k*PI/2),17.31+o+.077*sin(k*PI/2),2.65],[x+.065*cos(k*PI/2),17.31+o+.063*sin(k*PI/2),2.92],.008,trim)
   for(const z of [2.632,2.913])solidOval(x,17.31+o,z,.093,.092,.032,trim)
  }
@@ -1034,7 +1041,7 @@ export function site(){
  // four-globe cast-iron lamp post, dark green, beside the shed walk. Sized and placed: the column is about
  // 1.9 m from that camera (its 11 cm column and 34 cm globes span 30 and 85 px), so the globes sit at about 2.7 m (2.3 m from the camera on the render check). A fluted
  // flared base, a collar under three scrolled arms at 120 degrees and a fourth globe on top
- {const lg='#22372b',[LX,LY]=lamp,f0=.95,ball=(x,y,z)=>{draw(lowBall,T(x,y,z+.17).multiply(S(.17,.17,.19)),'#f4f1e6',21);draw(lathe([[0,0],[.06,0],[.08,.05],[0,.05]],10),T(x,y,z-.02),lg,0)}
+ {const lg='#22372b',[LX,LY]=lamp,f0=.95,ball=(x,y,z)=>{draw(lowBall,T(x,y,z+.17).multiply(S(.17,.17,.19)),'#f4f1e6',24);draw(lathe([[0,0],[.06,0],[.08,.05],[0,.05]],10),T(x,y,z-.02),lg,0)}
   draw(lathe([[0,0],[.18,0],[.18,.06],[.12,.16],[.095,.5],[.07,.6],[0,.6]],12),T(LX,LY,0),lg,0)
   line([LX,LY,.55],[LX,LY,2.62],.055,lg)
   for(const z of [1.2,2.2])draw(lathe([[0,0],[.075,0],[.085,.04],[.075,.08],[0,.08]],12),T(LX,LY,z),lg,0)

@@ -18,10 +18,13 @@ import { AirHaze } from './field/post/AirHaze.js';
 import { PostFX } from './field/post/PostFX.js';
 import { updateCameraVelocity, resetCameraVelocity } from './field/post/CameraVelocity.js';
 import { Vegetation } from './field/world/Vegetation.js';
+import { loadTwigs, SHADOW_LAYER } from './field/world/vegetation/MeshTrees.js';
 import { Rain } from './field/Rain.js';
 import { checkOutput } from '../frame.js';
 import { sun } from '../weather.js';
 import { Items, loadFacade } from './items.js';
+import { BakedLight } from './baked.js';
+import { loadBaked } from '../baked.js';
 import { createTown, townTrees, townInfo } from './town.js';
 
 // The house and yard are z-up. The renderer converts to y-up.
@@ -31,7 +34,7 @@ const up = ( p, o ) => [ p[ 0 ] + o[ 0 ], p[ 2 ] + o[ 2 ], - ( p[ 1 ] + o[ 1 ] )
 
 export class TwField {
 
-	constructor( canvas, trees ) {
+	constructor( canvas, trees, list = [] ) {
 
 		this.canvas = canvas;
 		this.engine = new Engine( canvas );
@@ -42,14 +45,16 @@ export class TwField {
 		this._frameMs = 16;
 		this._slow = 0;
 		this._fast = 0;
-		this.exposure = 0.55;
+		this.exposure = 0.66;
 		this.overcastLevel = 0;
 		this.windVector = new Vector3( 2, 0, 0 );
 		this._sun = new Vector3( 0, 1, 0 );
 		this._env = '';
 		this._last = 0;
 		this._eye = new Vector3();
+		this._look = new Vector3();
 		this.trees = trees;
+		this.list = list;
 
 	}
 
@@ -59,7 +64,8 @@ export class TwField {
 		await engine.init();
 		const info = GPU.adapter.info;
 		if ( info?.isFallbackAdapter || /swiftshader|llvmpipe/i.test( info?.architecture || '' ) ) throw new Error( 'Software adapter' );
-		const [ aerial, facade ] = await Promise.all( [ prepareAerial(), loadFacade( import.meta.env?.BASE_URL || './' ) ] );
+		const root = import.meta.env?.BASE_URL || './';
+		const [ aerial, facade, baked ] = await Promise.all( [ prepareAerial(), loadFacade( root ), loadBaked( this.list, root ), loadTwigs( root ) ] );
 		const { scene, camera } = engine;
 		this.scene = scene;
 		this.camera = camera;
@@ -77,13 +83,14 @@ export class TwField {
 		this.sky.clouds = this.clouds;
 
 		this.shadows = new SunShadows( { size: 2048, splits: [ 10, 60, 400 ], lightMargin: 200, normalBias: [ 0.015, 0.06, 0.3 ], bias: 0.00002 } );
-		this.shadows.layerMask = ( 1 << LAYERS.OPAQUE ) | ( 1 << LAYERS.TRANSPARENT );
+		this.shadows.layerMask = ( 1 << LAYERS.OPAQUE ) | ( 1 << LAYERS.TRANSPARENT ) | ( 1 << SHADOW_LAYER );
 		this.environment = new Environment( engine, scene, this.sky );
 
 		this.aerial = aerial;
 		this.terrainData = new TerrainData();
 		this.terrainGPU = new TerrainGPU( this.terrainData );
 		this.terrain = new Terrain( { scene, terrainData: this.terrainData, terrainGPU: this.terrainGPU, renderer: engine } );
+		this.baked = baked && new BakedLight( baked );
 		installGroundBounce( { terrain: this.terrainGPU, clouds: this.clouds } );
 
 		this.sceneRenderer = new SceneRenderer( engine.meshRenderer, scene, camera );
@@ -91,7 +98,8 @@ export class TwField {
 		this.terrain.mesh.staticVelocity = true;
 		this.vegetation = new Vegetation( { scene, terrain: this.terrainData, trees: this.treeRecords( this.trees ) } );
 		this.rain = new Rain( this );
-		this.items = new Items( scene, facade );
+		this.items = new Items( scene, facade, this.baked );
+		if ( baked ) this.list = this.items.addHouse( baked.map, this.list );
 		this.town = await createTown( this );
 		if ( townInfo.loaded ) this.terrain.startImagery();
 
@@ -207,11 +215,14 @@ export class TwField {
 		const horizonFade = MathUtils.smoothstep( sunTrue.y, - 0.03, 0.02 );
 		const direct = ( 1 - this.rainLevel * 0.55 ) * ( 1 - ( this.overcastLevel || 0 ) * 0.97 );
 		if ( sunUp ) _color.setRGB( T[ 0 ], T[ 1 ], T[ 2 ] ).multiplyScalar( SUN_ILLUMINANCE * horizonFade * direct );
-		else _color.setRGB( 0.6, 0.7, 1.0 ).multiplyScalar( 0.12 * G.night.value );
+		else _color.setRGB( 0.6, 0.7, 1.0 ).multiplyScalar( 0.2 * G.night.value );
 		G.sunColor.value.copy( _color );
 		const irr = a.skyIrradiance;
-		const nightAmb = 0.012 * G.night.value;
+		const nightAmb = 0.018 * G.night.value;
 		const oc = this.overcastLevel || 0;
+		// a full cloud deck passes about a quarter of the sun's light, spread evenly; the tops catch a low sun longer than the ground
+		const through = Math.pow( Math.max( 0, T[ 0 ] * 0.2126 + T[ 1 ] * 0.7152 + T[ 2 ] * 0.0722 ), 0.6 ) * Math.max( 0, sunTrue.y + 0.05 );
+		this.sky.deckLight.value = SUN_ILLUMINANCE * 0.25 / Math.PI * through * ( 1 - this.rainLevel * 0.5 );
 		const lumI = irr[ 0 ] * 0.2126 + irr[ 1 ] * 0.7152 + irr[ 2 ] * 0.0722;
 		const low = 1 + 1.4 * MathUtils.smoothstep( - sunTrue.y, - 0.12, 0.06 ) * ( 1 - oc );
 		G.skyIrradiance.value.setRGB( MathUtils.lerp( irr[ 0 ] * low, lumI * 1.5, oc ) + nightAmb * 0.6, MathUtils.lerp( irr[ 1 ] * low, lumI * 1.55, oc ) + nightAmb * 0.7, MathUtils.lerp( irr[ 2 ] * low, lumI * 1.62, oc ) + nightAmb );
@@ -228,7 +239,10 @@ export class TwField {
 		this.setWeather( v.s, v.wind ?? 2 );
 		const e = up( v.eye, o ), t = up( v.target, o );
 		const u = v.up ? ( Array.isArray( v.up ) ? v.up : [ v.up.x, v.up.y, v.up.z ] ) : [ 0, 0, 1 ];
-		const cut = this._eye.distanceToSquared( _c.set( e[ 0 ], e[ 1 ], e[ 2 ] ) ) > 400;
+		_c.set( t[ 0 ] - e[ 0 ], t[ 1 ] - e[ 1 ], t[ 2 ] - e[ 2 ] ).normalize();
+		const turned = this._look.dot( _c ) < 0.9;
+		this._look.copy( _c );
+		const cut = turned || this._eye.distanceToSquared( _c.set( e[ 0 ], e[ 1 ], e[ 2 ] ) ) > 9;
 		this._eye.set( e[ 0 ], e[ 1 ], e[ 2 ] );
 		cam.position.set( e[ 0 ], e[ 1 ], e[ 2 ] );
 		cam.up.set( u[ 0 ], u[ 2 ], - u[ 1 ] );
@@ -250,6 +264,13 @@ export class TwField {
 		this.applyAtmosphereReadback();
 		this.clouds.update( dt, cam );
 		this.environment.update( dt );
+		// the lamps come on as the sun nears the horizon
+		const high = this.atmosphere.sunDir.value.y, dusk = 1 - MathUtils.smoothstep( high, - 0.05, 0.05 );
+		// blue hour: the sun is gone and the moon is not up yet
+		const blue = MathUtils.smoothstep( - high, 0.01, 0.06 ) * ( 1 - G.night.value );
+		const lamp = 0.6 * dusk * ( 1 - 0.5 * blue );
+		this.items.lamp = lamp;
+		if ( this.baked ) this.baked.update( G.sunDir.value, G.sunColor.value, lamp );
 		cam.updateMatrixWorld( true );
 		this.items.update( v.list || [], o );
 		this.terrain.update( cam );
@@ -257,7 +278,8 @@ export class TwField {
 		this.rain.intensity = this.rain.intensity + ( this.rainLevel - this.rain.intensity ) * ( 1 - Math.exp( - dt / 3 ) );
 		this.rain.update( dt, cam );
 		this.post.lens.update( dt, false, this.rain.intensity );
-		G.exposure.value = this.exposure;
+		// a camera left open longer for blue hour, a little less once it is night
+		G.exposure.value = this.exposure * ( 1 + dusk * MathUtils.lerp( 1.5, 0.5, G.night.value ) + 3 * blue );
 
 		cam.updateMatrixWorld();
 		if ( cut ) { this.post.resetHistory(); resetCameraVelocity(); }

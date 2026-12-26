@@ -439,10 +439,10 @@ ${ reduce }
 	if ( t == 0u ) {
 		let avg = exp2( sumL[ 0 ] / max( sumW[ 0 ], 1e-4 ) );
 		// the eye only partly compensates: dark scenes stay darker (dusk and night must not
-		// look like day), and at night at most one extra stop
+		// look like day), and at night a little over two extra stops: the yard stays readable by moon and lamps
 		let ratio = ae.refLum / avg;
 		let partial = select( ratio, pow( ratio, 0.8 ), ratio > 1.0 );
-		let tgt = clamp( partial, ae.min, mix( ae.max, 2.0, frame.night ) );
+		let tgt = clamp( partial, ae.min, mix( ae.max, 5.0, frame.night ) );
 		let cur = aeExposure[ 0 ];
 		let rate = select( ae.down, ae.up, tgt > cur );
 		let k = 1.0 - exp( - frame.dt * rate );

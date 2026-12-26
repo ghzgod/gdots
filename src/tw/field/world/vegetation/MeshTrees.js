@@ -7,15 +7,16 @@ import { fitTree } from './TreePresets.js';
 
 // Real 3D trees, grown from EZ-Tree's generator (TreeGen.js, MIT, see public/credits.txt). Nothing here turns
 // with the camera: every tree is a fixed mesh with a yaw of its own, bark opaque and lit, leaves alpha-tested
-// crossed quads in world space. Both cast shadows.
+// cards in world space (crossed pairs up close, single cards farther out). Both cast shadows.
 //
 // The yard's own trees are grown one by one to the exact height, crown radius and trunk radius of yard_geo.js, so
 // the rendered trunk stands where the collision circle is. Orchard and town trees share a few seeded variants per
-// species, scaled per instance. Three levels of detail per mesh; each frame the camera moves, trees are re-binned
-// by distance (the instance buffers hold only the trees of that level).
+// species, scaled per instance. Three levels of detail per mesh; as the camera moves, trees are re-binned by
+// distance. Each level keeps two instance buffers: the trees in view, and all of them for the shadow maps.
 //
 // Instance data: iPos = ( base xyz, scale ), iDat = ( yaw, hue turn rad, brightness, horizontal stretch ).
-// Textures are procedural (bark tile, leaf atlas): no photographs, no third-party images.
+// The bark tile is procedural. The twigs are modeled and rendered by tools/bake/leaves.py: no photographs, no
+// third-party images.
 
 const SINK = 0.03;
 const NOMINAL = {
@@ -26,6 +27,7 @@ const NOMINAL = {
 	smag: { h: 6, crown: 1.5, trunk: 0.09 },
 };
 const VARIANTS = 4;
+export const SHADOW_LAYER = 4; // drawn into the shadow maps only
 // distance (m) where level 1 and level 2 take over; yard trees keep detail longer
 const LOD_NEAR = { generic: [ 32, 105 ], exact: [ 60, 170 ] };
 const HYST = 1.08;
@@ -53,19 +55,31 @@ function tnoise( x, y, px, py, seed ) {
 
 }
 
-// bark tile: R = furrowed bark shade, G = birch lenticel marks (1 = dark mark)
+// bark tile: R = furrowed bark shade, G = birch lenticel marks (1 = dark mark), B and A = the way the furrows lean
 function barkTexture() {
 
-	const S = 128, d = new Uint8Array( S * S * 4 );
+	const S = 256, d = new Uint8Array( S * S * 4 ), high = new Float32Array( S * S );
 	for ( let y = 0; y < S; y ++ ) for ( let x = 0; x < S; x ++ ) {
 
-		const f = 0.55 * tnoise( x / S * 8, y / S * 2, 8, 2, 1 ) + 0.3 * tnoise( x / S * 16, y / S * 5, 16, 5, 2 ) + 0.15 * tnoise( x / S * 32, y / S * 16, 32, 16, 3 );
-		const ridge = Math.abs( Math.sin( ( x / S * 8 + tnoise( x / S * 4, y / S * 2, 4, 2, 5 ) * 1.5 ) * Math.PI ) );
+		const u = x / S, v = y / S, i = y * S + x;
+		const bend = tnoise( u * 6, v * 4, 6, 4, 5 ) * 0.9 + tnoise( u * 14, v * 9, 14, 9, 6 ) * 0.35;
+		// ridges run up the trunk, split and meet; cross cracks break them into plates
+		const ridge = Math.abs( Math.sin( ( u * 9 + bend ) * Math.PI ) ), crack = Math.abs( tnoise( u * 9, v * 14, 9, 14, 7 ) - 0.5 ) * 2;
+		const plate = Math.min( 1, ridge * 1.7 ) * ( 0.62 + 0.38 * Math.min( 1, crack * 4 ) );
+		const grain = 0.6 * tnoise( u * 40, v * 12, 40, 12, 2 ) + 0.4 * tnoise( u * 90, v * 60, 90, 60, 3 );
+		high[ i ] = 0.72 * plate + 0.28 * grain;
+		d[ i * 4 ] = Math.round( 255 * Math.min( 1, 0.12 + 0.62 * plate * ( 0.7 + 0.3 * tnoise( u * 5, v * 3, 5, 3, 1 ) ) + 0.3 * grain ) );
+		const cell = tnoise( u * 3, v * 12, 3, 12, 9 ), dash = tnoise( u * 24, v * 12, 24, 12, 4 );
+		d[ i * 4 + 1 ] = cell > 0.62 && dash > 0.35 ? 255 : 0;
+
+	}
+
+	const at = ( x, y ) => high[ ( ( y + S ) % S ) * S + ( x + S ) % S ], lean = ( a ) => Math.round( 127.5 + 127.5 * Math.max( - 1, Math.min( 1, a * 3 ) ) );
+	for ( let y = 0; y < S; y ++ ) for ( let x = 0; x < S; x ++ ) {
+
 		const o = ( y * S + x ) * 4;
-		d[ o ] = Math.round( 255 * Math.min( 1, 0.25 + 0.5 * f + 0.4 * ridge ) );
-		const cell = tnoise( x / S * 3, y / S * 12, 3, 12, 9 ), dash = tnoise( x / S * 24, y / S * 12, 24, 12, 4 );
-		d[ o + 1 ] = cell > 0.62 && dash > 0.35 ? 255 : 0;
-		d[ o + 2 ] = 0; d[ o + 3 ] = 255;
+		d[ o + 2 ] = lean( at( x - 1, y ) - at( x + 1, y ) );
+		d[ o + 3 ] = lean( at( x, y - 1 ) - at( x, y + 1 ) );
 
 	}
 
@@ -73,99 +87,29 @@ function barkTexture() {
 
 }
 
-// leaf atlas 3 x 2 cells of 128 px: needle sprig, broad lobed cluster, small leaves, large oval leaves,
-// birch triangles, stone fruit narrow leaves. Alpha = coverage; rgb = a gray shade tinted per tree.
+// twig sheet, 3 x 2 cells of 512 px (tools/bake/leaves.py): spruce, oak, elm and walnut, magnolia, birch, stone fruit.
+// Red = shade tinted per tree, green and blue = the way each leaf leans, alpha = leaf or gap.
+const C = 512, COLS = 3, ROWS = 2;
+let _twigs = null;
+export async function loadTwigs( base = './' ) {
+
+	const answer = await fetch( base + 'field/trees/twigs.webp' );
+	if ( ! answer.ok ) throw new Error( 'twigs.webp' );
+	const image = await createImageBitmap( await answer.blob(), { colorSpaceConversion: 'none' } );
+	const w = C * COLS, h = C * ROWS, g = new OffscreenCanvas( w, h * 4 ).getContext( '2d', { willReadFrequently: true } );
+	g.drawImage( image, 0, 0 );
+	image.close();
+	const d = g.getImageData( 0, 0, w, h * 4 ).data, out = new Uint8Array( w * h * 4 );
+	for ( let i = 0; i < w * h; i ++ ) for ( let k = 0; k < 4; k ++ ) out[ i * 4 + k ] = d[ ( i + k * w * h ) * 4 ];
+	_twigs = out;
+
+}
+
 function leafTexture() {
 
-	const C = 128, cols = 3, rows = 2;
-	const cv = new OffscreenCanvas( C * cols, C * rows );
-	const g = cv.getContext( '2d', { willReadFrequently: true } );
-	const rnd = mulberry32( 5 );
-	const gray = ( v ) => { const k = Math.round( 255 * v ); return `rgb(${ k },${ k },${ k })`; };
-	const cell = ( i, fn ) => { g.save(); g.translate( ( i % cols ) * C, Math.floor( i / cols ) * C ); g.beginPath(); g.rect( 0, 0, C, C ); g.clip(); fn(); g.restore(); };
-	const leaf = ( x, y, ang, len, wid, shade ) => {
-
-		g.save(); g.translate( x, y ); g.rotate( ang );
-		g.fillStyle = gray( shade ); g.beginPath(); g.ellipse( 0, - len / 2, wid / 2, len / 2, 0, 0, Math.PI * 2 ); g.fill();
-		g.strokeStyle = gray( shade * 0.85 ); g.lineWidth = 1.5; g.beginPath(); g.moveTo( 0, 0 ); g.lineTo( 0, - len * 0.95 ); g.stroke();
-		g.restore();
-
-	};
-
-	cell( 0, () => { // spruce spray: a twig with side shoots, every stem bristling with short fine needles on all sides
-		const needles = ( x0, y0, x1, y1, len ) => {
-
-			const dx = x1 - x0, dy = y1 - y0, L = Math.hypot( dx, dy ), a = Math.atan2( dy, dx );
-			g.lineCap = 'round';
-			for ( let d = 0; d < L; d += 2.8 ) {
-
-				const x = x0 + dx * d / L, y = y0 + dy * d / L, tip = 1 - 0.45 * d / L;
-				for ( const s of [ - 1, 1 ] ) {
-
-					const t = a + s * ( 0.55 + rnd() * 0.6 ), n = len * tip * ( 0.75 + rnd() * 0.4 );
-					g.strokeStyle = gray( 0.3 + rnd() * 0.38 ); g.lineWidth = 1.0 + rnd() * 0.4;
-					g.beginPath(); g.moveTo( x, y ); g.lineTo( x + Math.cos( t ) * n, y + Math.sin( t ) * n ); g.stroke();
-
-				}
-
-			}
-
-		};
-		g.strokeStyle = gray( 0.35 ); g.lineWidth = 2.2;
-		g.beginPath(); g.moveTo( 64, 126 ); g.lineTo( 64, 8 ); g.stroke();
-		const shoots = [];
-		for ( let i = 0; i < 9; i ++ ) {
-
-			const y = 116 - i * 11.5, l = 46 - i * 4;
-			for ( const s of [ - 1, 1 ] ) shoots.push( [ 64, y, 64 + s * l * 0.82, y - l * 0.58 ] );
-
-		}
-		g.lineWidth = 1.4;
-		for ( const [ x0, y0, x1, y1 ] of shoots ) { g.strokeStyle = gray( 0.38 ); g.beginPath(); g.moveTo( x0, y0 ); g.lineTo( x1, y1 ); g.stroke(); }
-		for ( const [ x0, y0, x1, y1 ] of shoots ) needles( x0, y0, x1, y1, 9 );
-		needles( 64, 126, 64, 8, 11 );
-	} );
-	cell( 1, () => { // broad lobed cluster fanned from the base
-		for ( let i = 0; i < 9; i ++ ) leaf( 64, 124, ( i - 4 ) * 0.34 + ( rnd() - 0.5 ) * 0.2, 70 + rnd() * 34, 34 + rnd() * 10, 0.62 + rnd() * 0.35 );
-		for ( let i = 0; i < 5; i ++ ) leaf( 64 + ( rnd() - 0.5 ) * 20, 100, ( rnd() - 0.5 ) * 1.4, 44, 26, 0.55 + rnd() * 0.3 );
-	} );
-	cell( 2, () => { // small leaves on twigs
-		for ( let t = 0; t < 3; t ++ ) {
-
-			const a = ( t - 1 ) * 0.5;
-			for ( let i = 0; i < 6; i ++ ) {
-
-				const d = 30 + i * 15, bx = 64 + Math.sin( a ) * d * 0.9, by = 126 - Math.cos( a ) * d * 0.9;
-				for ( const s of [ - 1, 1 ] ) leaf( bx, by, a + s * 0.9, 28 + rnd() * 8, 19 + rnd() * 5, 0.6 + rnd() * 0.38 );
-
-			}
-
-		}
-	} );
-	cell( 3, () => { // large glossy oval leaves
-		leaf( 64, 124, 0, 108, 52, 0.85 ); leaf( 64, 124, - 0.7, 92, 46, 0.7 ); leaf( 64, 124, 0.7, 92, 46, 0.76 ); leaf( 64, 110, - 1.3, 60, 32, 0.6 ); leaf( 64, 110, 1.3, 60, 32, 0.66 );
-	} );
-	cell( 4, () => { // birch: pointed small leaves, dense
-		for ( let t = 0; t < 3; t ++ ) {
-
-			const a = ( t - 1 ) * 0.45;
-			for ( let i = 0; i < 6; i ++ ) {
-
-				const d = 28 + i * 16, bx = 64 + Math.sin( a ) * d, by = 126 - Math.cos( a ) * d * 0.9;
-				for ( const s of [ - 1, 1 ] ) leaf( bx, by, a + s * 0.8, 30, 24, 0.62 + rnd() * 0.36 );
-
-			}
-
-		}
-	} );
-	cell( 5, () => { // stone fruit: long narrow leaves
-		for ( let i = 0; i < 11; i ++ ) leaf( 64, 124, ( i - 5 ) * 0.27 + ( rnd() - 0.5 ) * 0.1, 78 + rnd() * 30, 18 + rnd() * 5, 0.6 + rnd() * 0.38 );
-	} );
-
-	const img = g.getImageData( 0, 0, C * cols, C * rows );
-	const d = img.data;
-	for ( let i = 0; i < d.length; i += 4 ) if ( d[ i + 3 ] < 10 ) { d[ i ] = d[ i + 1 ] = d[ i + 2 ] = 170; }
-	return mkTexture( 'treeLeaves', C * cols, C * rows, new Uint8Array( d.buffer, d.byteOffset, d.byteLength ), 'linearClamp' );
+	const t = mkTexture( 'treeLeaves', C * COLS, C * ROWS, _twigs, 'linearClamp' );
+	_twigs = null;
+	return t;
 
 }
 
@@ -226,26 +170,46 @@ function materials() {
 	${ birch
 		? 's.albedo = in.color.rgb * ( 0.8 + 0.25 * b.r ) * mix( 1.0, 0.12, b.g ) * in.vs.vI.y;'
 		: 's.albedo = in.color.rgb * ( 0.35 + 0.95 * b.r ) * in.vs.vI.y;' }
-	s.roughness = 0.95;`,
+	s.roughness = 0.95;
+	let ex = dpdx( in.P ); let ey = dpdy( in.P );
+	let ux = dpdx( in.uv ); let uy = dpdy( in.uv );
+	let turn = sign( ux.x * uy.y - ux.y * uy.x );
+	let tu = ( ex * uy.y - ey * ux.y ) * turn;
+	let tv = ( ey * ux.x - ex * uy.x ) * turn;
+	let lean = ( b.ba * 2.0 - 1.0 ) * ${ birch ? '0.25' : '0.9' };
+	s.normal = normalize( normalize( in.vs.normal ) + tu / max( length( tu ), 1e-9 ) * lean.x + tv / max( length( tv ), 1e-9 ) * lean.y );`,
 	} );
 	const barkM = barkOf( false ), birchM = barkOf( true );
+	// Far away a leaf is smaller than a pixel and the averaged gap mask turns solid. Past that point each pixel keeps
+	// its share of leaf by chance, so a crown stays airy; the temporal filter smooths the choice.
+	const KEEP = /* wgsl */`
+	let grainPx = max( length( dpdx( in.uv ) * vec2f( 1536.0, 1024.0 ) ), length( dpdy( in.uv ) * vec2f( 1536.0, 1024.0 ) ) );
+	let keepAt = mix( 0.36, 0.12 + 0.62 * interleavedGradientNoise( in.pixel + 5.588 * f32( u32( frame.frameIndex ) % 8u ) ), smoothstep( 2.0, 7.0, grainPx ) );`;
 	const leafM = new Material( {
-		...common, name: 'mesh-tree-leaves', textures: { treeLeaves: { texture: leaf } }, side: 'double', alphaTest: 0.32, roughness: 0.8,
+		...common, name: 'mesh-tree-leaves', textures: { treeLeaves: { texture: leaf } }, side: 'double', alphaTest: 0.02, roughness: 0.6,
 		vertex: VERT,
 		surface: /* wgsl */`
-	let t = textureSample( treeLeaves, smpLinearClamp, in.uv );
-	s.alpha = t.a;
-	s.normal = normalize( in.vs.normal );
-	if ( t.a < 0.32 ) { discard; }${ HUE }
-	var c = in.color.rgb * ( 0.45 + 0.9 * t.r );
+	let t = textureSample( treeLeaves, smpLinearClamp, in.uv );${ KEEP }
+	s.alpha = select( 0.0, 1.0, t.a > keepAt );
+	// every leaf leans its own way within the rounded crown
+	let ex = dpdx( in.P ); let ey = dpdy( in.P );
+	let ux = dpdx( in.uv ); let uy = dpdy( in.uv );
+	let det = ux.x * uy.y - ux.y * uy.x;
+	let tu = ( ex * uy.y - ey * ux.y ) * sign( det );
+	let tv = ( ey * ux.x - ex * uy.x ) * sign( det );
+	let lean = ( t.gb * 2.0 - 1.0 ) * ( 1.0 - smoothstep( 3.0, 9.0, grainPx ) );
+	s.normal = normalize( normalize( in.vs.normal ) + tu / max( length( tu ), 1e-9 ) * lean.x * 0.9 - tv / max( length( tv ), 1e-9 ) * lean.y * 0.9 );
+	if ( t.a <= keepAt ) { discard; }${ HUE }
+	var c = in.color.rgb * ( 0.25 + 0.85 * t.r );
 	c = c * ca + cross( k, c ) * sa + k * dot( k, c ) * ( 1.0 - ca );
 	s.albedo = max( c, vec3f( 0.0 ) ) * in.vs.vI.y;
-	// atlas cell 3 (x < 1/3, lower row) is the magnolia's thick waxy leaf: glossier, and little light comes through it
+	// the magnolia's thick waxy leaf (cell 3: x < 1/3, lower row) is glossier, and little light comes through it
 	let waxy = select( 0.0, 1.0, in.uv.x < 0.334 && in.uv.y > 0.5 );
-	s.roughness = mix( 0.8, 0.6, waxy );
-	s.translucency = vec3f( 0.05, 0.09, 0.03 ) * in.vs.vI.y * mix( 1.0, 0.2, waxy );`,
+	s.roughness = mix( 0.58, 0.4, waxy );
+	s.specularIntensity = mix( 0.2, 0.45, waxy );
+	s.translucency = s.albedo * vec3f( 0.42, 0.5, 0.2 ) * mix( 1.0, 0.2, waxy );`,
 		shadow: /* wgsl */`
-	return textureSample( treeLeaves, smpLinearClamp, in.uv ).a > 0.32;`,
+	return textureSample( treeLeaves, smpLinearClamp, in.uv ).a > 0.34;`,
 	} );
 	_mats = { bark: barkM, birch: birchM, leaf: leafM };
 	return _mats;
@@ -254,34 +218,32 @@ function materials() {
 
 // ---------------------------------------------------------------- geometry and instance buffers
 
-function geoOf( g, buf ) {
+function geoOf( g ) {
 
-	const geo = new THREE.BufferGeometry();
-	geo.setAttribute( 'position', new THREE.BufferAttribute( g.pos, 3 ) );
-	geo.setAttribute( 'normal', new THREE.BufferAttribute( g.nor, 3 ) );
-	geo.setAttribute( 'uv', new THREE.BufferAttribute( g.uv, 2 ) );
-	geo.setAttribute( 'color', new THREE.BufferAttribute( g.col, 3 ) );
-	geo.setIndex( new THREE.BufferAttribute( g.idx, 1 ) );
-	geo.boundingSphere = new THREE.Sphere( new THREE.Vector3(), 1e7 );
-	geo.setAttribute( 'iPos', new THREE.InterleavedBufferAttribute( buf, 4, 0 ) );
-	geo.setAttribute( 'iDat', new THREE.InterleavedBufferAttribute( buf, 4, 4 ) );
-	return geo;
+	return { position: new THREE.BufferAttribute( g.pos, 3 ), normal: new THREE.BufferAttribute( g.nor, 3 ), uv: new THREE.BufferAttribute( g.uv, 2 ), color: new THREE.BufferAttribute( g.col, 3 ), index: new THREE.BufferAttribute( g.idx, 1 ) };
 
 }
 
-function meshOf( geo, mat, name ) {
+function meshOf( parts, buf, mat, name ) {
 
+	const geo = new THREE.BufferGeometry();
+	for ( const k of [ 'position', 'normal', 'uv', 'color' ] ) geo.setAttribute( k, parts[ k ] );
+	geo.setIndex( parts.index );
+	geo.boundingSphere = new THREE.Sphere( new THREE.Vector3(), 1e7 );
+	geo.setAttribute( 'iPos', new THREE.InterleavedBufferAttribute( buf, 4, 0 ) );
+	geo.setAttribute( 'iDat', new THREE.InterleavedBufferAttribute( buf, 4, 4 ) );
 	const m = new THREE.Mesh( geo, mat );
 	geo.instanceCount = 0;
 	m.name = name;
 	m.frustumCulled = false;
-	m.castShadow = true;
 	m.receiveShadow = true;
 	m.matrixAutoUpdate = false;
 	m.updateMatrix();
 	return m;
 
 }
+
+const show = ( set ) => { for ( const m of set.meshes ) m.geometry.instanceCount = set.n; };
 
 export class MeshTrees {
 
@@ -302,7 +264,7 @@ export class MeshTrees {
 	// records: { x, y, z, h, w, sp?, conifer?, trunk?, crownBase? } ( h = height, w = crown width, meters )
 	setRecords( records ) {
 
-		for ( const g of this.groups ) for ( const l of g.lod ) { this.group.remove( l.bark ); this.group.remove( l.leaf ); }
+		for ( const g of this.groups ) for ( const l of g.lod ) this.group.remove( ...l.meshes );
 		this.groups = [];
 		const mats = materials();
 		const rnd = mulberry32( 77 );
@@ -350,16 +312,34 @@ export class MeshTrees {
 
 			}
 
-			g.lod = parts.map( ( p ) => {
+			g.lod = parts.map( ( p, k ) => {
 
 				const cap = g.members.length;
-				const buf = new THREE.InstancedInterleavedBuffer( new Float32Array( Math.max( cap, 1 ) * 8 ), 8 );
-				const bark = meshOf( geoOf( p.bark, buf ), g.sp === 'birch' ? mats.birch : mats.bark, 'tree-bark' );
-				const leaf = meshOf( geoOf( p.leaf, buf ), mats.leaf, 'tree-leaves' );
-				bark.renderOrder = leaf.renderOrder = 1;
-				if ( p.bark.idx.length ) this.group.add( bark );
-				this.group.add( leaf );
-				return { buf, bark, leaf, n: 0, tris: ( p.bark.idx.length + p.leaf.idx.length ) / 3 };
+				const bark = geoOf( p.bark ), leaf = geoOf( p.leaf );
+				// two sets over the same vertices: the trees in view, and all of them for the shadow maps ( a tree behind
+				// the camera still throws its shadow forward )
+				const set = ( shadow ) => {
+
+					const buf = new THREE.InstancedInterleavedBuffer( new Float32Array( Math.max( cap, 1 ) * 8 ), 8 );
+					const meshes = [];
+					if ( p.bark.idx.length ) meshes.push( meshOf( bark, buf, g.sp === 'birch' ? mats.birch : mats.bark, 'tree-bark' ) );
+					meshes.push( meshOf( leaf, buf, mats.leaf, 'tree-leaves' ) );
+					for ( const m of meshes ) {
+
+						m.renderOrder = 1;
+						m.castShadow = shadow;
+						m.shadowFrom = k;
+						if ( shadow ) m.layers.set( SHADOW_LAYER );
+
+					}
+
+					return { buf, meshes, n: 0 };
+
+				};
+
+				const view = set( false ), all = set( true ), meshes = [ ...view.meshes, ...all.meshes ];
+				this.group.add( ...meshes );
+				return { view, all, meshes, tris: ( p.bark.idx.length + p.leaf.idx.length ) / 3 };
 
 			} );
 			this.groups.push( g );
@@ -372,12 +352,51 @@ export class MeshTrees {
 
 	}
 
-	update( camPos ) {
+	update( camera ) {
 
-		this._cam.copy( camPos );
-		if ( this._cam.distanceToSquared( this._last ) < 2.25 ) return;
-		this._last.copy( this._cam );
-		this._rebin( false );
+		this._cam.setFromMatrixPosition( camera.matrixWorld );
+		if ( this._cam.distanceToSquared( this._last ) >= 2.25 ) {
+
+			this._last.copy( this._cam );
+			this._rebin( false );
+
+		}
+
+		this._look( camera );
+
+	}
+
+	// the trees whose bounding ball touches the view
+	_look( camera ) {
+
+		const m = camera.matrixWorld.elements, cam = this._cam, R = this.records, inst = this.inst;
+		const ty = Math.tan( camera.fov * Math.PI / 360 ), tx = ty * camera.aspect, sy = Math.hypot( 1, ty ), sx = Math.hypot( 1, tx );
+		for ( const g of this.groups ) for ( const l of g.lod ) { l.view.was = l.view.n; l.view.n = 0; l.view.dirty = false; }
+		for ( let i = 0; i < R.length; i ++ ) {
+
+			const r = R[ i ], x = r.x - cam.x, y = r.y + r.h / 2 - cam.y, z = r.z - cam.z;
+			const ball = Math.hypot( r.h / 2, r.w ) + 1.5;
+			const ahead = - ( x * m[ 8 ] + y * m[ 9 ] + z * m[ 10 ] );
+			if ( ahead < - ball ) continue;
+			if ( Math.abs( x * m[ 0 ] + y * m[ 1 ] + z * m[ 2 ] ) > ahead * tx + ball * sx ) continue;
+			if ( Math.abs( x * m[ 4 ] + y * m[ 5 ] + z * m[ 6 ] ) > ahead * ty + ball * sy ) continue;
+			const v = this.grp[ i ].lod[ this.lodOf[ i ] ].view, o = v.n * 8, a = v.buf.array;
+			// a tree is known by its place: same place in the same slot means nothing to send
+			if ( a[ o ] !== inst[ i * 8 ] || a[ o + 2 ] !== inst[ i * 8 + 2 ] ) { for ( let k = 0; k < 8; k ++ ) a[ o + k ] = inst[ i * 8 + k ]; v.dirty = true; }
+			v.n ++;
+
+		}
+
+		let tris = 0;
+		for ( const g of this.groups ) for ( const l of g.lod ) {
+
+			if ( l.view.dirty ) l.view.buf.needsUpdate = true;
+			if ( l.view.n !== l.view.was ) show( l.view );
+			tris += l.view.n * l.tris;
+
+		}
+
+		this.stats.tris = tris;
 
 	}
 
@@ -405,31 +424,22 @@ export class MeshTrees {
 		}
 
 		if ( ! changed ) return;
-		for ( const g of this.groups ) for ( const l of g.lod ) l.n = 0;
+		for ( const g of this.groups ) for ( const l of g.lod ) l.all.n = 0;
 		for ( let i = 0; i < n; i ++ ) {
 
-			const l = this.grp[ i ].lod[ lodOf[ i ] ];
+			const l = this.grp[ i ].lod[ lodOf[ i ] ].all;
 			l.buf.array.set( inst.subarray( i * 8, i * 8 + 8 ), l.n * 8 );
 			l.n ++;
 
 		}
 
-		let tris = 0;
-		for ( const g of this.groups ) for ( const l of g.lod ) {
-
-			l.buf.needsUpdate = true;
-			l.bark.geometry.instanceCount = l.leaf.geometry.instanceCount = l.n;
-			tris += l.n * l.tris;
-
-		}
-
-		this.stats.tris = tris;
+		for ( const g of this.groups ) for ( const l of g.lod ) { l.all.buf.needsUpdate = true; show( l.all ); }
 
 	}
 
 	dispose() {
 
-		for ( const g of this.groups ) for ( const l of g.lod ) { this.group.remove( l.bark ); this.group.remove( l.leaf ); l.bark.geometry.dispose(); l.leaf.geometry.dispose(); }
+		for ( const g of this.groups ) for ( const l of g.lod ) { this.group.remove( ...l.meshes ); for ( const m of l.meshes ) m.geometry.dispose(); }
 		this.groups = [];
 
 	}

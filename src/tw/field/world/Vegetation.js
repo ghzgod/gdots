@@ -94,7 +94,7 @@ export class Vegetation {
 		const speed = 0.7 * G.windSpeed.value + 1.5;
 		uGustOffset.value.x += wd.x * speed * dt;
 		uGustOffset.value.y += wd.y * speed * dt;
-		this.meshTrees.update( p );
+		this.meshTrees.update( camera );
 		this.grass.update( camera );
 
 	}

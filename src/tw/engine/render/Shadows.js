@@ -129,6 +129,7 @@ export class SunShadows {
 		camera.updateMatrixWorld();
 		const sunMoved = this.lastSun.angleTo( sunDir ) > 1e-4;
 		this.lastSun.copy( sunDir );
+		this.sunHeight = sunDir.y;
 		const out = [];
 		for ( let i = 0; i < this.count; i ++ ) {
 
@@ -151,6 +152,9 @@ export class SunShadows {
 		for ( const i of indices ) {
 
 			const c = this.cascades[ i ];
+			// with the sun up, distant trees cannot reach the ground near the camera ( mesh.shadowFrom: first cascade they
+			// matter to ); a low sun stretches their shadows, so then every cascade draws them
+			const high = this.sunHeight, reaches = ( o ) => ! ( o.shadowFrom > i && high > ( o.shadowFrom === 1 ? 0.42 : 0.24 ) );
 			setFrameCamera( c.camera, this.size, this.size, { block: c.block } );
 			meshRenderer.render( scene, {
 				label: 'shadow cascade ' + i,
@@ -162,6 +166,7 @@ export class SunShadows {
 				clearDepth: 1,
 				depthCompare: 'less-equal',
 				layerMask: this.layerMask,
+				filter: reaches,
 				depthBias: 2,
 				depthBiasSlopeScale: 1.5,
 			} );

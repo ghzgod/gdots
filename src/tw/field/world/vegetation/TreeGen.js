@@ -331,17 +331,21 @@ export function meshTree( sk, style, detail = {} ) {
 	const pad = 0.004;
 	const u0 = ( cx + pad ) / cols, u1 = ( cx + 1 - pad ) / cols, v0 = ( cy + pad ) / rows, v1 = ( cy + 1 - pad ) / rows;
 	const q = new Quaternion(), pv = [ new Vector3(), new Vector3(), new Vector3(), new Vector3() ], nn = new Vector3(), n4 = new Vector3();
+	// the heart of a crown sees little sky: leaves darken toward the trunk
+	let reach = 0, low = Infinity, high = 0;
+	for ( const l of sk.leaves ) { reach = Math.max( reach, Math.hypot( l.origin.x, l.origin.z ) ); low = Math.min( low, l.origin.y ); high = Math.max( high, l.origin.y ); }
 	for ( let li = 0; li < sk.leaves.length; li += leafStride ) {
 
 		const lf = sk.leaves[ li ];
 		const W = lf.size * leafScale, H = W;
 		// per-leaf shade, stable for a seed
 		const h = Math.sin( li * 12.9898 + sk.o.seed * 78.233 ) * 43758.5453;
-		const k = 1 + ( ( h - Math.floor( h ) ) - 0.5 ) * 2 * ( style.leafVar ?? 0.25 );
-		const lc = [ style.leafColor[ 0 ] * k, style.leafColor[ 1 ] * k, style.leafColor[ 2 ] * k ];
+		const k = 1 + ( ( h - Math.floor( h ) ) - 0.5 ) * 2 * ( style.leafVar ?? 0.25 ), deep = Math.hypot( lf.origin.x / ( reach || 1 ), lf.origin.z / ( reach || 1 ), Math.max( 0, ( lf.origin.y - low ) / ( high - low || 1 ) * 2 - 1 ) );
+		const tone = k * ( 0.42 + 0.58 * Math.min( 1, deep * 1.15 ) ** 1.5 ), lc = style.leafColor.map( ( c ) => c * tone );
 		for ( let side = 0; side < ( dbl ? 2 : 1 ); side ++ ) {
 
-			const rot = side * Math.PI / 2;
+			// single cards take turns facing the two ways a crossed pair would
+			const rot = ( dbl ? side : Math.round( li / leafStride ) % 2 ) * Math.PI / 2;
 			const cs = Math.cos( rot ), sn = Math.sin( rot );
 			// quad corners (x, y, z) in leaf space: top-left, bottom-left, bottom-right, top-right
 			const corners = [ [ - W / 2, H ], [ - W / 2, 0 ], [ W / 2, 0 ], [ W / 2, H ] ];

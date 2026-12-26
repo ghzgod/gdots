@@ -275,12 +275,13 @@ struct Surface {
 	ior: f32,
 	clearcoatNormal: vec3f,
 	envIntensity: f32,
+	baked: vec4f,        // light map: irradiance / PI, and 1 where it stands in for sky and bounce light
 };
 
 fn defaultSurface( N: vec3f ) -> Surface {
 	var s: Surface;
 	s.albedo = vec3f( 1.0 ); s.alpha = 1.0; s.normal = N; s.roughness = 1.0; s.metalness = 0.0;
-	s.emissive = vec3f( 0.0 ); s.translucency = vec3f( 0.0 ); s.ao = 1.0; s.sheenColor = vec3f( 0.0 );
+	s.emissive = vec3f( 0.0 ); s.translucency = vec3f( 0.0 ); s.ao = 1.0; s.baked = vec4f( 0.0 ); s.sheenColor = vec3f( 0.0 );
 	s.specularIntensity = 1.0; s.clearcoat = 0.0; s.clearcoatRoughness = 0.0; s.sheenRoughness = 1.0;
 	s.ior = 1.5; s.clearcoatNormal = N; s.envIntensity = 1.0;
 	return s;
@@ -447,7 +448,7 @@ fn shadeSurface( s: Surface, P: vec3f, V: vec3f, pixel: vec2f ) -> vec3f {
 	let envIrr = studioEnvDiffuse( N ) * PI * s.envIntensity;
 	let radiance = studioEnvSpecular( Rr, rough ) * s.envIntensity;
 #else
-	let envIrr = hookEnvDiffuse( N ) * PI * s.envIntensity;
+	let envIrr = mix( hookEnvDiffuse( N ) * s.envIntensity, s.baked.rgb, s.baked.a ) * PI;
 	let radiance = hookEnvSpecular( Rr, rough ) * s.envIntensity;
 #endif
 	var single = vec3f( 0.0 ); var multi = vec3f( 0.0 );
@@ -458,7 +459,7 @@ fn shadeSurface( s: Surface, P: vec3f, V: vec3f, pixel: vec2f ) -> vec3f {
 #if STUDIO_LIGHTING
 	acc.indirectDiffuse += diffuseMS * envIrr * INV_PI;
 #else
-	acc.indirectDiffuse += diffuseMS * envIrr * INV_PI + hookBounce( P, N ) * diffuseColor;
+	acc.indirectDiffuse += diffuseMS * envIrr * INV_PI + hookBounce( P, N ) * diffuseColor * ( 1.0 - s.baked.a );
 #endif
 
 	// ambient occlusion (specular occlusion after Lagarde)
@@ -466,10 +467,19 @@ fn shadeSurface( s: Surface, P: vec3f, V: vec3f, pixel: vec2f ) -> vec3f {
 	let specAO = sat( pow( dotNV + s.ao, exp2( -16.0 * rough - 1.0 ) ) - 1.0 + s.ao );
 	acc.indirectDiffuse *= s.ao;
 	acc.indirectSpecular *= specAO;
+#if !STUDIO_LIGHTING
+	// a porch ceiling hides the sky from what lies under it: fade its reflection by the share of skylight that arrives
+	if ( s.baked.a > 0.0 ) {
+		let weights = vec3f( 0.2126, 0.7152, 0.0722 );
+		let seen = dot( s.baked.rgb, weights ) / max( dot( hookEnvDiffuse( N ), weights ), 1e-6 );
+		acc.indirectSpecular *= mix( 1.0, smoothstep( 0.0, 0.85, seen ), 0.85 );
+	}
+#endif
 #if STUDIO_LIGHTING
 	let amb = vec3f( 1.0 );
 #else
-	let amb = hookAmbientModulation( P, N );
+	var amb = vec3f( 1.0 );
+	if ( s.baked.a < 0.5 ) { amb = hookAmbientModulation( P, N ); }
 #endif
 	acc.indirectDiffuse *= amb;
 	acc.indirectSpecular *= amb;

@@ -1,4 +1,4 @@
-import { InstancedMesh, BufferGeometry, Float32BufferAttribute, InstancedBufferAttribute, Group } from './engine/index.js';
+import { InstancedMesh, Mesh, BufferGeometry, Float32BufferAttribute, InstancedBufferAttribute, Group } from './engine/index.js';
 import { Material } from './engine/render/Material.js';
 import { Texture } from './engine/gpu/Texture.js';
 import { generateMipmaps } from './engine/gpu/Mipmaps.js';
@@ -35,8 +35,8 @@ export async function loadFacade( root ) {
 
 }
 
-const SURFACE = ( transparent ) => /* wgsl */`
-	let kind = in.vs.vKind;
+const SURFACE = ( transparent, house = false ) => /* wgsl */`
+	let kind = round( in.vs.vKind );
 	let paint = max( in.color.rgb, vec3f( 0.0 ) );
 	let L = in.vs.vLocal;
 	// face normal turned toward the viewer, in the app's z-up frame for the texture projections
@@ -71,6 +71,11 @@ const SURFACE = ( transparent ) => /* wgsl */`
 	var rough = 0.45;
 	var spec = 1.0;
 	var emis = vec3f( 0.0 );
+	// lean of the surface away from flat, in the z-up frame, and the depth of its grain in meters
+	var lean = vec3f( 0.0 );
+	var depth = 0.0;
+	let along3 = select( vec3f( 1.0, 0.0, 0.0 ), vec3f( 0.0, 1.0, 0.0 ), abs( Nz.x ) > 0.7 );
+	let close = 1.0 - smoothstep( 0.0015, 0.007, mpp );
 	var alpha = in.vs.vAlpha;
 	var lit = true;
 	if ( kind == 6.0 || kind == 16.0 ) {
@@ -113,6 +118,11 @@ const SURFACE = ( transparent ) => /* wgsl */`
 		let mortar = vec3f( 0.44, 0.41, 0.38 );
 		col = mix( mix( face, faceAvg, smoothstep( 0.18, 0.5, bricksPerPx ) ), mortar, joint );
 		rough = 0.88; spec = 0.35;
+		// rounded brick edges fall into the joint, and no two bricks were laid quite flat
+		let edge = vec2f( sign( fract( su ) - 0.5 ) * ( 1.0 - smoothstep( 0.004, 0.0095, du ) ), sign( fract( zc ) - 0.5 ) * ( 1.0 - smoothstep( 0.004, 0.0095, dz ) ) );
+		let tilt = ( vec2f( h2, h3 ) - 0.5 ) * 0.09 * ( 1.0 - joint );
+		lean = ( along3 * ( edge.x * 0.55 + tilt.x ) + vec3f( 0.0, 0.0, edge.y * 0.55 + tilt.y ) ) * close;
+		depth = 0.0025;
 	} else if ( kind == 7.0 ) {
 		// heavy hand-split shakes, weathered to charcoal: 0.25 m courses measured up the slope, shakes of
 		// uneven width with dark keyways between them, a pale worn butt along each course and the deep shadow the next
@@ -149,17 +159,23 @@ const SURFACE = ( transparent ) => /* wgsl */`
 		let across = smoothstep( 0.3, 0.95, fwidth( along ) / 0.21 );
 		col = mix( mix( sh, course, across ), charcoal * 0.86, smoothstep( 0.22, 0.75, fwidth( sc ) ) );
 		rough = 0.9; spec = 0.3;
+		// each shake sits a little proud of the next and cups its own way
+		let fall = normalize( vec3f( Nz.xy, 1e-3 ) );
+		lean = ( fall * ( 0.10 + ( h2 - 0.5 ) * 0.16 ) + cross( fall, vec3f( 0.0, 0.0, 1.0 ) ) * ( ( h1 - 0.5 ) * 0.16 ) ) * ( 1.0 - across );
+		depth = 0.008;
 	} else if ( kind == 10.0 || kind == 11.0 || kind == 14.0 ) {
 		let ratio = select( 1.21, select( 3.75, 2.0, kind == 14.0 ), kind != 10.0 );
 		let texL = vec3f( dot( tex, vec3f( 0.3, 0.59, 0.11 ) ) );
 		col = paintD * mix( vec3f( 1.0 ), mix( texL, tex, 0.15 ) * ratio, 0.73 );
-		if ( kind == 10.0 ) { col = col * ( 1.0 - 0.17 * smoothstep( 2.85, 3.55, Pz.z % 3.6 ) ); }
+		depth = select( 0.0035, 0.0012, kind != 10.0 );
+		if ( kind == 10.0 && in.vs.vLight.x < 0.0 ) { col = col * ( 1.0 - 0.17 * smoothstep( 2.85, 3.55, Pz.z % 3.6 ) ); }
 		rough = select( 0.85, 0.6, kind == 11.0 ); spec = 0.4;
 	} else if ( kind == 23.0 ) {
 		// concrete: the paint color is ignored; the same gray and the same brushed texture as the ground decals (1.84 m tile)
 		let cl = ( pow( vec3f( 0.47, 0.46, 0.44 ), vec3f( 2.2 ) ) + pow( tex, vec3f( 2.2 ) ) * 0.4 ) * 0.9;
 		col = pow( cl, vec3f( 0.4545 ) );
 		rough = 0.85; spec = 0.4;
+		depth = 0.002;
 	} else if ( kind == 17.0 ) {
 		rough = 0.5;
 	} else if ( kind == 8.0 || kind == 12.0 || kind == 13.0 || kind == 15.0 ) {
@@ -179,7 +195,7 @@ const SURFACE = ( transparent ) => /* wgsl */`
 	} else if ( kind == 9.0 ) {
 		let leaf = perlin3( Pz * 8.0 ) + perlin3( Pz * 2.0 ) * 0.57;
 		col = paintD * clamp( 0.61 + leaf * 0.5 + L.z * 0.19, 0.2, 1.4 );
-		if ( leaf < - 0.28 + rim * 0.36 && dist < 65.0 ) { discard; }
+${ house ? '' : `		if ( leaf < - 0.28 + rim * 0.36 && dist < 65.0 ) { discard; }` }
 		rough = 0.8; spec = 0.4;
 	} else if ( kind == 18.0 ) {
 		// leaf shell: soft sheen, light shining through the blade on the sun side
@@ -197,6 +213,23 @@ const SURFACE = ( transparent ) => /* wgsl */`
 		rough = 0.9; spec = 0.2;
 	} else if ( kind == 3.0 ) {
 		lit = false;
+	} else if ( kind == 24.0 ) {
+		// lamp glass: milky by day, lit from inside after dark
+		rough = 0.16; spec = 1.2;
+		emis = vec3f( 1.0, 0.62, 0.30 ) * ( 1.8 + 1.1 * abs( dot( Nw, in.V ) ) ) * mat.lamp;
+	}
+	// someone is home: rooms glow through the curtains and, dimmer, through the dark screens
+	if ( ( kind == 12.0 || kind == 13.0 || kind == 19.0 ) && mat.lamp > 0.0 ) {
+		let room = 0.75 + 0.35 * perlin3( vec3f( Pz.xy * 0.35, 1.7 ) ) + 0.12 * perlin3( Pz * 1.3 );
+		emis = vec3f( 1.0, 0.60, 0.28 ) * ( select( select( 0.16, 0.3, Pz.z < 2.7 ) * ( 0.35 + dot( col, vec3f( 0.4 ) ) ), 0.035, kind == 19.0 ) * room * mat.lamp );
+	}
+	// weather: walls gather splash and dust near the ground and faint runs below the eaves
+	if ( kind == 6.0 || kind == 16.0 || kind == 10.0 || kind == 17.0 || kind == 23.0 ) {
+		let wall = 1.0 - smoothstep( 0.3, 0.7, abs( Nz.z ) );
+		let blot = perlin3( vec3f( Pz.xy * 1.7, Pz.z * 2.3 ) );
+		let runs = perlin3( vec3f( uv.x * 9.0, Pz.z * 0.35, 3.0 ) );
+		let splash = ( 1.0 - smoothstep( 0.02, 0.42 + 0.25 * blot, Pz.z ) ) * wall * step( - 0.05, Pz.z );
+		col = col * ( 1.0 - splash * vec3f( 0.13, 0.16, 0.2 ) ) * ( 1.0 + wall * ( 0.035 * blot + 0.03 * runs ) );
 	}
 
 	if ( kind == 5.0 ) {
@@ -211,38 +244,61 @@ const SURFACE = ( transparent ) => /* wgsl */`
 		rough = 1.0; spec = 0.0;
 	}
 	// shaded masonry and paint pick up the sky and lawn bounce; warm them back toward the color they are painted
-	if ( kind == 6.0 || kind == 16.0 || kind == 11.0 ) { col = col * mix( vec3f( 1.0 ), vec3f( 1.18, 1.0, 0.84 ), 1.0 - smoothstep( 0.0, 0.35, diff ) ); }
-	if ( ( kind == 10.0 || kind == 17.0 ) && Nw.y > - 0.5 ) { col = col * mix( vec3f( 1.0 ), select( vec3f( 1.12, 1.02, 0.93 ), vec3f( 1.08, 1.0, 0.95 ), kind == 17.0 ), 1.0 - smoothstep( 0.0, 0.35, diff ) ); }
+	let lightMapped = in.vs.vLight.x >= 0.0;
+	if ( ! lightMapped && ( kind == 6.0 || kind == 16.0 || kind == 11.0 ) ) { col = col * mix( vec3f( 1.0 ), vec3f( 1.18, 1.0, 0.84 ), 1.0 - smoothstep( 0.0, 0.35, diff ) ); }
+	if ( ! lightMapped && ( kind == 10.0 || kind == 17.0 ) && Nw.y > - 0.5 ) { col = col * mix( vec3f( 1.0 ), select( vec3f( 1.12, 1.02, 0.93 ), vec3f( 1.08, 1.0, 0.95 ), kind == 17.0 ), 1.0 - smoothstep( 0.0, 0.35, diff ) ); }
 	col = col + vec3f( grain * 0.02 ) * select( 0.0, 1.0, kind >= 6.0 && kind != 9.0 );
 
 	s.albedo = select( vec3f( 0.0 ), pow( max( col, vec3f( 0.0 ) ), vec3f( 2.2 ) ), lit );
 	s.emissive = select( pow( paint, vec3f( 2.2 ) ) * 1.15, vec3f( 0.0 ), lit );
 	// a stucco ceiling under the porch roof is lit by the sunlit deck and lawn just past its edge, finer than the 4 m
 	// bounce map resolves; stands in for that local bounce on down-facing plaster
-	if ( kind == 10.0 ) { s.emissive = s.emissive + s.albedo * vec3f( dot( frame.sunColor, vec3f( 0.2126, 0.7152, 0.0722 ) ) ) * ( 0.03 * smoothstep( 0.5, 0.95, - Nw.y ) ); }
+	if ( kind == 10.0 && ! lightMapped ) { s.emissive = s.emissive + s.albedo * vec3f( dot( frame.sunColor, vec3f( 0.2126, 0.7152, 0.0722 ) ) ) * ( 0.03 * smoothstep( 0.5, 0.95, - Nw.y ) ); }
+	s.emissive += emis;
 	s.roughness = rough;
 	s.specularIntensity = select( 0.0, spec, lit );
-	s.normal = Nw;
+	// grain: tilt the normal by the slope of the photographed height
+	let height = dot( tex, vec3f( 0.3, 0.59, 0.11 ) ) * depth * close;
+	let sx = dpdx( in.P ); let sy = dpdy( in.P );
+	let rx = cross( sy, Nw ); let ry = cross( Nw, sx );
+	let area = dot( sx, rx );
+	let slope = sign( area ) * ( dpdx( height ) * rx + dpdy( height ) * ry ) / max( abs( area ), 1e-12 );
+	let steep = min( 1.0, 0.6 / max( length( slope ), 1e-4 ) );
+	s.normal = normalize( Nw + vec3f( lean.x, lean.z, - lean.y ) - slope * steep );
+	${ house ? `if ( lightMapped ) {
+		// the light map knows the flat wall; a face leaning up sees a little more sky
+		s.baked = vec4f( bakedLight( in.vs.vLight ) * clamp( 1.0 + 0.7 * ( s.normal.y - Nw.y ), 0.4, 1.6 ), 1.0 );
+	}` : '' }
 	${ transparent ? 's.alpha = alpha;' : 's.alpha = 1.0;' }
 `;
 
 const VERTEX = /* wgsl */`
 	o.vLocal = v.position;
 	o.vKind = draw.params.y;
-	o.vAlpha = draw.params.w;`;
+	o.vAlpha = draw.params.w;
+	o.vLight = vec2f( - 1.0 );`;
 
-export function makeItemMaterials( facade ) {
+// the merged house: every corner carries its own kind, local place and light map place
+const HOUSE_VERTEX = /* wgsl */`
+	o.vLocal = v.aLocal;
+	o.vKind = v.aKind;
+	o.vAlpha = 1.0;
+	o.vLight = v.uv;`;
+
+export function makeItemMaterials( facade, baked ) {
 
 	const common = {
 		side: 'double',
 		textures: { facadeTex: facade },
-		varyings: { vLocal: 'vec3f', vKind: 'f32', vAlpha: 'f32' },
+		varyings: { vLocal: 'vec3f', vKind: 'f32', vAlpha: 'f32', vLight: 'vec2f' },
+		uniforms: { lamp: [ 'f32', 0 ] },
 		vertex: VERTEX,
 		vertexColors: false,
 	};
 	const opaque = new Material( { name: 'app-opaque', ...common, surface: SURFACE( false ) } );
 	const glass = new Material( { name: 'app-translucent', ...common, transparent: true, depthWrite: false, surface: SURFACE( true ) } );
-	return { opaque, glass };
+	const house = baked && new Material( { name: 'app-house', ...common, modules: [ baked.module ], attributes: { aKind: 'f32', aLocal: 'vec3f' }, vertexColors: true, vertex: HOUSE_VERTEX, surface: SURFACE( false, true ) } );
+	return { opaque, glass, house };
 
 }
 
@@ -294,16 +350,48 @@ function linear( c ) {
 
 export class Items {
 
-	constructor( scene, facade ) {
+	constructor( scene, facade, baked = null ) {
 
 		this.group = new Group();
 		this.group.matrixAutoUpdate = false;
 		scene.add( this.group );
-		this.materials = makeItemMaterials( facade );
+		this.materials = makeItemMaterials( facade, baked );
+		this.baked = baked;
 		this.buckets = new Map();
 		this.byGeometry = new Map();
 		this.frame = 0;
 		this.count = 0;
+
+	}
+
+	// The still parts with a light map as one mesh, already in world space. Returns the list without them.
+	addHouse( map, list ) {
+
+		const n = map.count, pos = new Float32Array( n * 3 ), nrm = new Float32Array( n * 3 ), col = new Float32Array( n * 3 );
+		for ( let i = 0; i < n; i ++ ) {
+
+			const o = i * 3, c = linear( list[ map.item[ i ] ].color );
+			pos[ o ] = map.position[ o ]; pos[ o + 1 ] = map.position[ o + 2 ]; pos[ o + 2 ] = - map.position[ o + 1 ];
+			nrm[ o ] = map.normal[ o ]; nrm[ o + 1 ] = map.normal[ o + 2 ]; nrm[ o + 2 ] = - map.normal[ o + 1 ];
+			col.set( c, o );
+
+		}
+
+		const g = new BufferGeometry();
+		for ( const [ name, data, size ] of [ [ 'position', pos, 3 ], [ 'normal', nrm, 3 ], [ 'uv', map.uv, 2 ], [ 'color', col, 3 ], [ 'aKind', map.kind, 1 ], [ 'aLocal', map.local, 3 ] ] ) g.setAttribute( name, new Float32BufferAttribute( data, size ) );
+		const mesh = new Mesh( g, this.materials.house );
+		mesh.frustumCulled = false;
+		mesh.castShadow = mesh.receiveShadow = mesh.staticVelocity = true;
+		mesh.layers.set( LAYERS.OPAQUE );
+		mesh.matrixAutoUpdate = false;
+		this.group.add( mesh );
+		return list.filter( ( _, i ) => ! map.held.has( i ) );
+
+	}
+
+	set lamp( v ) {
+
+		for ( const m of Object.values( this.materials ) ) if ( m ) m.uniforms.lamp.value = v;
 
 	}
 

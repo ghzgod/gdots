@@ -1,6 +1,7 @@
 // Sample a few points in the final color buffer. Alpha is opaque even on a
 // failed frame, so it must never count as light. No image is retained.
-export const points = [[.5,.5],[.25,.22],[.75,.22],[.25,.78],[.75,.78]]
+// A night yard is mostly near black, so the points reach the sky, the porch and the lawn.
+export const points = [.08,.22,.4,.5,.6,.78,.92].flatMap(y=>[.12,.35,.5,.65,.88].map(x=>[x,y]))
 export function hasColor(bytes) {
   return bytes.some((value,i)=>i%4!==3 && value>3)
 }

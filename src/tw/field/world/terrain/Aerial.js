@@ -87,7 +87,7 @@ export function loadAerial( base = ( ( import.meta.env && import.meta.env.BASE_U
 const AERIAL_WGSL = /* wgsl */`
 // image center in world meters: the doorway origin sits at uv ( .5418, .4807 ) of the photograph
 const AERIAL_CENTRE: vec2f = vec2f( -87.7, 40.5 );
-const LAWN_LINEAR: vec3f = vec3f( 0.062, 0.118, 0.030 );
+const LAWN_LINEAR: vec3f = vec3f( 0.068, 0.102, 0.036 );
 
 fn terFarmland( xz: vec2f, lod: f32 ) -> vec3f {
 	let n = textureSampleLevel( terrainAerialNearTex, smpLinearRepeat, ( xz - AERIAL_CENTRE ) / ${ AERIAL.near.toFixed( 1 ) } + 0.5, lod ).rgb;
@@ -199,7 +199,7 @@ fn terDecal( xz: vec2f, ground: vec3f ) -> vec4f {
 	// green turf over the whole yard lawn (yard_geo.js LAWN): one even floor under the blades, no paler patches where the
 	// four aerial-read boxes ( west strip, south lawn, drive island, back lawn ) left gaps in front of the house
 	let lw = min( min( min( decBox( p, -26.0, -9.0, -37.0, 8.0 ), decBox( p, -12.0, 24.0, -38.0, -12.5 ) ), min( decBox( p, 3.5, 17.5, -13.0, 0.5 ), decBox( p, -23.0, 2.0, 19.5, 40.0 ) ) ), terLawnSdP( p ) );
-	let turf = pow( vec3f( 0.20, 0.33, 0.12 ), vec3f( 2.2 ) ) * ( 0.9 + 0.2 * hash21( floor( p * 3.0 ) ) );
+	let turf = pow( vec3f( 0.255, 0.325, 0.165 ), vec3f( 2.2 ) ) * ( 0.9 + 0.2 * hash21( floor( p * 3.0 ) ) );
 	// the turf keeps the ground's own blade texture and its dry and clover tints ( its ratio to the plain lawn color ), so the
 	// floor between the blades reads as dense short grass rather than one flat green
 	let turfV = turf * clamp( ground / LAWN_LINEAR, vec3f( 0.3 ), vec3f( 3.0 ) );
